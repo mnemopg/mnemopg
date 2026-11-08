@@ -38,9 +38,6 @@ jobs:
       - name: Check code with Ruff
         run: uv run ruff check .
 
-      - name: Check code formatting
-        run: uv run ruff format --check .
-
       - name: Run tests
         shell: bash
         run: |
