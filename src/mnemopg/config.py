@@ -1,3 +1,4 @@
+from sqlalchemy import URL
 from functools import lru_cache
 from typing import Annotated
 
@@ -21,6 +22,7 @@ class DBSettings(BaseModel):
     user: str
     password: SecretStr
     database: str
+    echo: bool = False
 
 
 class FSSettings(BaseModel):
@@ -43,6 +45,23 @@ class MnemopgSettings(BaseSettings):
 
     db: DBSettings
     storage: FSSettings
+    log_level: str
+
+    def get_db_url(self):
+        url = URL.create(
+            drivername="postgresql+psycopg",
+            username=self.db.user,
+            password=self.db.password.get_secret_value(),
+            host=self.db.host,
+            port=self.db.port,
+            database=self.db.database,
+        )
+        print(
+            url.render_as_string(hide_password=False)
+            if hasattr(url, "render_as_string")
+            else url
+        )
+        return url
 
 
 @lru_cache
