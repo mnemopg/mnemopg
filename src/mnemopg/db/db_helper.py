@@ -26,9 +26,11 @@ class DBHelper:
 
 
 @lru_cache
-def get_db_helper() -> DBHelper:
+def get_db_helper(
+    settings: MnemopgSettings,
+) -> DBHelper:
     return DBHelper(
-        settings=get_settings(),
+        settings,
     )
 
 

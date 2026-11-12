@@ -9,3 +9,4 @@ wheels/
 # Virtual environments
 .env
 .venv
+scripts/s3_smoke.py

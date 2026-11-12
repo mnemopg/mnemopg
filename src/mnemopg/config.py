@@ -31,7 +31,9 @@ class FSSettings(BaseModel):
     endpoint_url: HttpUrl
     access_key: str
     secret_access_key: SecretStr
-    region: str = "us-east-1"
+    region: str
+    service: str
+    bucket_name: str
 
 
 class MnemopgSettings(BaseSettings):
@@ -41,6 +43,7 @@ class MnemopgSettings(BaseSettings):
         env_file_encoding="utf-8",
         env_nested_delimiter="__",
         extra="ignore",
+        frozen=True,
     )
 
     db: DBSettings
@@ -55,11 +58,6 @@ class MnemopgSettings(BaseSettings):
             host=self.db.host,
             port=self.db.port,
             database=self.db.database,
-        )
-        print(
-            url.render_as_string(hide_password=False)
-            if hasattr(url, "render_as_string")
-            else url
         )
         return url
 
