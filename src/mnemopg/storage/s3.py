@@ -1,8 +1,8 @@
 from typing import BinaryIO
 
-from mnemopg.storage.s3_helper import S3Storage
-from mnemopg.config import get_settings
 from botocore.response import StreamingBody
+
+from mnemopg.storage.s3_helper import S3Storage
 from mnemopg.storage.storage_schemas import StorageObjMeta
 
 

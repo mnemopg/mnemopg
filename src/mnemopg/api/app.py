@@ -1,14 +1,11 @@
-import psycopg
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from mnemopg import storage
-from mnemopg.setup_logging import setup_logging
 from mnemopg.config import get_settings
 from mnemopg.db.db_helper import get_db_helper
+from mnemopg.setup_logging import setup_logging
 from mnemopg.storage.s3_helper import storage_factory
 
 from .routers.health import router as health_router

@@ -1,9 +1,10 @@
-from functools import lru_cache
 import logging
+from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import sessionmaker
-from mnemopg.config import MnemopgSettings, get_settings
+
+from mnemopg.config import MnemopgSettings
 
 logger = logging.getLogger(__name__)
 

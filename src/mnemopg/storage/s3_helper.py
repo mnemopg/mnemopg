@@ -1,13 +1,11 @@
-from mnemopg.storage.storage_exceptions import ObjectNotFoundError
+from typing import BinaryIO
+
+import boto3
+from botocore.response import StreamingBody
+
 from mnemopg.config import MnemopgSettings
 from mnemopg.storage.storage_errors import translating
-from pydantic import HttpUrl
-from botocore.exceptions import ClientError
-from botocore.response import StreamingBody
-from hashlib import sha256
-
-from typing import BinaryIO
-import boto3
+from mnemopg.storage.storage_exceptions import ObjectNotFoundError
 from mnemopg.storage.storage_schemas import StorageObjMeta
 
 
