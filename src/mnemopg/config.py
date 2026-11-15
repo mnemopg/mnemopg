@@ -38,7 +38,7 @@ class FSSettings(BaseModel):
 
 class MnemopgSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=".env.api",
         env_prefix="MNEMO_",
         env_file_encoding="utf-8",
         env_nested_delimiter="__",
