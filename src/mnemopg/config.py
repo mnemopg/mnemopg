@@ -36,6 +36,33 @@ class FSSettings(BaseModel):
     bucket_name: str
 
 
+class WorkerSettings(BaseModel):
+    poll_interval: Annotated[
+        float,
+        Field(
+            gt=0,
+        ),
+    ] = 1.0
+    lease_seconds: Annotated[
+        float,
+        Field(
+            gt=0,
+        ),
+    ] = 30.0
+    base_backoff_seconds: Annotated[
+        float,
+        Field(
+            gt=0,
+        ),
+    ] = 2.0
+    max_backoff_seconds: Annotated[
+        float,
+        Field(
+            gt=0,
+        ),
+    ] = 300.0
+
+
 class MnemopgSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env.api",
@@ -49,6 +76,7 @@ class MnemopgSettings(BaseSettings):
     db: DBSettings
     storage: FSSettings
     log_level: str
+    worker: WorkerSettings = WorkerSettings()
 
     def get_db_url(self):
         url = URL.create(

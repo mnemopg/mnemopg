@@ -14,10 +14,10 @@ from .routers.health import router as health_router
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    setup_logging(settings.log_level)
     storage = storage_factory(
         settings,
     )
-    setup_logging(settings.log_level)
     app.state.settings = settings
     db_helper = get_db_helper(
         settings,
