@@ -76,7 +76,7 @@ class MnemopgSettings(BaseSettings):
     db: DBSettings
     storage: FSSettings
     log_level: str
-    worker: WorkerSettings
+    worker: WorkerSettings = WorkerSettings()
 
     def get_db_url(self):
         url = URL.create(

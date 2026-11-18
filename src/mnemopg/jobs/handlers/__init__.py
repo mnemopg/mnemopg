@@ -1,6 +1,5 @@
-from mnemopg.jobs.registry import HandlerRegistry
-
 from mnemopg.jobs.handlers.stubs import register_stubs
+from mnemopg.jobs.registry import HandlerRegistry
 
 
 def build_registry() -> HandlerRegistry:

@@ -1,14 +1,13 @@
-import logging
 import os
 import signal
 import socket
 from datetime import timedelta
 from uuid import uuid4
 
-from mnemopg.setup_logging import setup_logging
 from mnemopg.config import get_settings  # подстройте под ваш config.py
 from mnemopg.jobs import InMemoryQueue, Worker
 from mnemopg.jobs.handlers import build_registry
+from mnemopg.setup_logging import setup_logging
 
 
 def main() -> None:
