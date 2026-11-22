@@ -10,3 +10,4 @@ wheels/
 .env*
 .venv
 scripts/s3_smoke.py
+compose.override.yml

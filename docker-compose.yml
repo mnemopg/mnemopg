@@ -1,4 +1,10 @@
 services:
+  builder:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+    command: ["true"]
+    image: mnemopg:dev
   db:
     image: pgvector/pgvector:pg16-trixie
     environment:
@@ -57,15 +63,17 @@ services:
       start_period: 40s
 
   api:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile
+    image: mnemopg:dev
     env_file: .env.api
     depends_on:
       db:
         condition: service_healthy
       rustfs:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      builder:
+        condition: service_completed_successfully
     ports:
       - "8000:8000"
     networks:
@@ -82,20 +90,33 @@ services:
       retries: 3
       start_period: 20s
   worker:
-    build:
-      context: .
-      dockerfile: infra/docker/Dockerfile
+    image: mnemopg:dev
     env_file: .env.api
     depends_on:
       db:
         condition: service_healthy
       rustfs:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      builder:
+        condition: service_completed_successfully
     stop_grace_period: 30s
     command: ["python", "-m", "mnemopg.jobs"]
     networks:
       - mnemopg
     restart: unless-stopped
+  migrate:
+    image: mnemopg:dev
+    env_file: .env.api
+    depends_on:
+      db:
+        condition: service_healthy
+      builder:
+        condition: service_completed_successfully
+    command: ["alembic", "upgrade", "head"]
+    networks:
+      - mnemopg
 
 networks:
   mnemopg:

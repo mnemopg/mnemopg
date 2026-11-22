@@ -37,6 +37,8 @@ class FSSettings(BaseModel):
 
 
 class WorkerSettings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     poll_interval: Annotated[
         float,
         Field(
