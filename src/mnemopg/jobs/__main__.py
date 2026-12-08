@@ -1,7 +1,6 @@
 import os
 import signal
 import socket
-from contextlib import contextmanager
 from datetime import timedelta
 from uuid import uuid4
 
@@ -25,14 +24,8 @@ def main() -> None:
 
     db = get_db_helper(settings)
 
-    @contextmanager
-    def session_scope():
-        # Короткая транзакция: commit при выходе, rollback при ошибке.
-        with db.session_factory() as session, session.begin():
-            yield session
-
     worker = Worker(
-        queue=PgQueue(session_scope),
+        queue=PgQueue(session_scope=db.session_scope),
         registry=build_registry(),
         owner=owner,
         poll_interval=cfg.poll_interval,
