@@ -28,14 +28,22 @@ class InMemoryQueue:
         kind: str,
         payload: dict[str, Any] | None = None,
         max_attempts: int = 3,
+        dedup_key: str | None = None,
+        document_version_id: UUID | None = None,
     ) -> Task:
         with self._lock:
+            if dedup_key is not None:
+                for active in self._tasks.values():
+                    if active.dedup_key == dedup_key and active.status in (TaskStatus.PENDING, TaskStatus.RUNNING):
+                        return active
             task = Task(
                 id=uuid4(),
                 kind=kind,
                 payload=payload or {},
-                run_at=self._clock(),
+                available_at=self._clock(),
                 max_attempts=max_attempts,
+                dedup_key=dedup_key,
+                document_version_id=document_version_id,
             )
             self._tasks[task.id] = task
             return task
@@ -49,7 +57,7 @@ class InMemoryQueue:
             now = self._clock()
             self._reclaim_expired(now)
             for task in self._tasks.values():
-                if task.status is TaskStatus.PENDING and task.run_at <= now:
+                if task.status is TaskStatus.PENDING and task.available_at <= now:
                     claimed = replace(
                         task,
                         status=TaskStatus.RUNNING,
@@ -94,10 +102,10 @@ class InMemoryQueue:
                 updated = replace(
                     task,
                     status=TaskStatus.PENDING,
-                    run_at=self._clock() + retry_in,
+                    available_at=self._clock() + retry_in,
                 )
             self._tasks[task_id] = replace(
-                updated, error=error, owner=None, lease_until=None
+                updated, errors=error, owner=None, lease_until=None
             )
 
     def release(self, task_id: UUID, owner: str) -> None:
@@ -133,7 +141,7 @@ class InMemoryQueue:
                     updated = replace(
                         task,
                         status=TaskStatus.FAILED,
-                        error="lease expired, attempts exhausted",
+                        errors="lease expired, attempts exhausted",
                     )
                 else:
                     updated = replace(task, status=TaskStatus.PENDING)

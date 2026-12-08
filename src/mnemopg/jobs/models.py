@@ -8,7 +8,7 @@ from uuid import UUID
 class TaskStatus(Enum):
     PENDING = "pending"
     RUNNING = "running"
-    DONE = "done"
+    DONE = "succeeded"
     FAILED = "failed"
 
 
@@ -20,10 +20,12 @@ class Task:
     id: UUID
     kind: str
     payload: dict[str, Any]
-    run_at: datetime
+    available_at: datetime
     status: TaskStatus = TaskStatus.PENDING
     attempts: int = 0
     max_attempts: int = 3
     owner: str | None = None
     lease_until: datetime | None = None
     errors: str | None = None
+    dedup_key: str | None = None
+    document_version_id: UUID | None = None
