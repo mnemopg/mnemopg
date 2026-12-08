@@ -11,6 +11,8 @@ class Queue(Protocol):
         kind: str,
         payload: dict[str, Any] | None = None,
         max_attempts: int = 3,
+        dedup_key: str | None = None,
+        document_version_id: UUID | None = None,
     ) -> Task: ...
 
     def get(

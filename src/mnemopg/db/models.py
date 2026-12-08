@@ -103,6 +103,17 @@ class ProcessingJob(Base):
         ),
         # Под запрос Worker: SELECT ... WHERE status='pending' AND available_at<=now()
         Index("ix_processing_jobs_status_available_at", "status", "available_at"),
+        Index(
+            "ix_processing_jobs_running_lease_expires_at",
+            "lease_expires_at",
+            postgresql_where=text("status = 'running'"),
+        ),
+        Index(
+            "uq_processing_jobs_active_dedup_key",
+            "dedup_key",
+            unique=True,
+            postgresql_where=text("dedup_key IS NOT NULL AND status IN ('pending', 'running')"),
+        ),
     )
 
     id: Mapped[UuidPk]
@@ -118,6 +129,7 @@ class ProcessingJob(Base):
     locked_by: Mapped[str | None] = mapped_column(String(100))
     lease_expires_at: Mapped[datetime | None]
     last_error: Mapped[str | None] = mapped_column(Text)
+    dedup_key: Mapped[str | None] = mapped_column(String(200))
     finished_at: Mapped[datetime | None]
     created_at: Mapped[CreatedAt]
 
