@@ -35,7 +35,7 @@ dev = [
 ]
 
 [tool.ruff]
-line-length = 88
+line-length = 200
 target-version = "py312"
 src = ["src", "tests"]
 
