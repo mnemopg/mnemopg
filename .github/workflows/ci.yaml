@@ -44,7 +44,47 @@ jobs:
           if [ -d tests ] && find tests -type f \
             \( -name "test_*.py" -o -name "*_test.py" \) \
             -print -quit | grep -q .; then
-            uv run pytest -q
+            uv run pytest -q -m "not integration and not rustfs"
           else
             echo "No tests found. Skipping pytest."
           fi
+
+  integration:
+    name: PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    env:
+      MNEMO_DB__HOST: localhost
+      MNEMO_DB__PORT: '5432'
+      MNEMO_DB__USER: mnemopg_test
+      MNEMO_DB__PASSWORD: mnemopg_test
+      MNEMO_DB__DATABASE: mnemopg_test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16-trixie
+        env:
+          POSTGRES_USER: mnemopg_test
+          POSTGRES_DB: mnemopg_test
+          POSTGRES_PASSWORD: mnemopg_test
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U mnemopg_test -d mnemopg_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run PostgreSQL tests
+        run: |
+          export TEST_DATABASE_URL="postgresql+psycopg://${MNEMO_DB__USER}:${MNEMO_DB__PASSWORD}@${MNEMO_DB__HOST}:${MNEMO_DB__PORT}/${MNEMO_DB__DATABASE}"
+          uv run pytest -q -m integration

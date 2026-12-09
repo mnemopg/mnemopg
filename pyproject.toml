@@ -45,4 +45,8 @@ select = ["E", "F", "I"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-ra"
+addopts = "-ra --strict-markers --import-mode=importlib"
+markers = [
+    "integration: requires PostgreSQL (runs in CI)",
+    "rustfs: requires RustFS (local only)",
+]
