@@ -1,6 +1,6 @@
 import os
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -12,13 +12,24 @@ from mnemopg.db.models import Base
 from mnemopg.jobs.pg_queue import PgQueue
 
 
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, delta: timedelta) -> None:
+        self.now += delta
+
+
 @pytest.fixture
 def clock():
-    return [datetime(2026, 1, 1, tzinfo=UTC)]
+    return FakeClock()
 
 
 @pytest.fixture(scope="session")
-def engine():
+def pg_engine():
     value = os.getenv("TEST_DATABASE_URL")
     if not value:
         if os.getenv("CI", "").lower() == "true":
@@ -41,17 +52,22 @@ def engine():
 
 
 @pytest.fixture
-def session_factory(engine):
-    with engine.begin() as conn:
+def session_factory(pg_engine):
+    with pg_engine.begin() as conn:
         conn.execute(text("TRUNCATE processing_jobs"))
-    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    return sessionmaker(bind=pg_engine, autoflush=False, expire_on_commit=False)
 
 
 @pytest.fixture
-def pg_queue(session_factory, clock):
+def session_scope(session_factory):
     @contextmanager
     def scope():
         with session_factory.begin() as session:
             yield session
 
-    return PgQueue(scope, lambda: clock[0])
+    return scope
+
+
+@pytest.fixture
+def pg_queue(session_scope, clock):
+    return PgQueue(session_scope, clock)

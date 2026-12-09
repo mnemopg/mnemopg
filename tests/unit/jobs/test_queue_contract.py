@@ -13,7 +13,7 @@ LEASE = timedelta(seconds=10)
 def queue(request, clock):
     if request.param == "postgres":
         return request.getfixturevalue("pg_queue")
-    return InMemoryQueue(lambda: clock[0])
+    return InMemoryQueue(clock)
 
 
 def test_claim_and_complete(queue, clock):
@@ -25,7 +25,7 @@ def test_claim_and_complete(queue, clock):
     assert claimed.payload == {"input": "document"}
     assert claimed.owner == "worker"
     assert claimed.attempts == 1
-    assert claimed.lease_until == clock[0] + LEASE
+    assert claimed.lease_until == clock() + LEASE
     assert queue.claim("other", LEASE) is None
     queue.complete(task.id, "worker")
     stored = queue.get(task.id)
@@ -36,9 +36,9 @@ def test_claim_and_complete(queue, clock):
 def test_reclaim_at_lease_boundary(queue, clock):
     task = queue.enqueue("parse")
     queue.claim("first", LEASE)
-    clock[0] += LEASE - timedelta(seconds=1)
+    clock.advance(LEASE - timedelta(seconds=1))
     assert queue.claim("second", LEASE) is None
-    clock[0] += timedelta(seconds=1)
+    clock.advance(timedelta(seconds=1))
     reclaimed = queue.claim("second", LEASE)
     assert reclaimed.id == task.id
     assert reclaimed.owner == "second"
@@ -54,10 +54,10 @@ def test_reclaim_at_lease_boundary(queue, clock):
 def test_extend_and_release(queue, clock):
     task = queue.enqueue("parse")
     queue.claim("first", LEASE)
-    clock[0] += LEASE / 2
+    clock.advance(LEASE / 2)
     assert queue.extend(task.id, "first", LEASE) is True
-    assert queue.get(task.id).lease_until == clock[0] + LEASE
-    clock[0] += LEASE / 2
+    assert queue.get(task.id).lease_until == clock() + LEASE
+    clock.advance(LEASE / 2)
     assert queue.claim("second", LEASE) is None
     queue.release(task.id, "first")
     stored = queue.get(task.id)
@@ -70,7 +70,7 @@ def test_extend_and_release(queue, clock):
 def test_expired_last_attempt_goes_to_failed(queue, clock):
     task = queue.enqueue("parse", max_attempts=1)
     queue.claim("first", LEASE)
-    clock[0] += LEASE
+    clock.advance(LEASE)
     assert queue.claim("second", LEASE) is None
     stored = queue.get(task.id)
     assert stored.status is TaskStatus.FAILED
@@ -88,12 +88,12 @@ def test_deduplication_across_retry_and_terminal_states(queue, clock, final_stat
     stored = queue.get(task.id)
     assert stored.status is TaskStatus.PENDING
     assert stored.errors == "temporary"
-    assert stored.available_at == clock[0] + LEASE
+    assert stored.available_at == clock() + LEASE
     assert stored.owner is stored.lease_until is None
     assert stored.dedup_key == "document"
     assert queue.enqueue("parse", dedup_key="document").id == task.id
     assert queue.claim("worker", LEASE) is None
-    clock[0] += LEASE
+    clock.advance(LEASE)
     assert queue.claim("worker", LEASE).attempts == 2
     if final_status is TaskStatus.DONE:
         queue.complete(task.id, "worker")

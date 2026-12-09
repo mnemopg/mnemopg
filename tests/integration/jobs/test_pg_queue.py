@@ -71,7 +71,7 @@ def test_partial_unique_index(session_factory):
 def test_timestamps_round_trip_in_utc(pg_queue, clock):
     task = pg_queue.enqueue("parse")
     claimed = pg_queue.claim("worker", LEASE)
-    for value, expected in [(task.available_at, clock[0]), (claimed.lease_until, clock[0] + LEASE)]:
+    for value, expected in [(task.available_at, clock()), (claimed.lease_until, clock() + LEASE)]:
         assert value.utcoffset() == timedelta(0)
         assert value == expected
 
@@ -84,7 +84,7 @@ def test_operation_rolls_back_on_error(session_factory, clock):
             assert session.scalar(select(func.count()).select_from(ProcessingJob)) == 1
             raise RuntimeError("forced transaction failure")
 
-    queue = PgQueue(failing_scope, lambda: clock[0])
+    queue = PgQueue(failing_scope, clock)
     with pytest.raises(RuntimeError, match="forced transaction failure"):
         queue.enqueue("parse")
     with session_factory() as session:

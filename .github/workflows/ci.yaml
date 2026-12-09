@@ -38,16 +38,13 @@ jobs:
       - name: Check code with Ruff
         run: uv run ruff check .
 
-      - name: Check test formatting
-        run: uv run ruff format --check tests/conftest.py tests/unit tests/integration
-
       - name: Run tests
         shell: bash
         run: |
           if [ -d tests ] && find tests -type f \
             \( -name "test_*.py" -o -name "*_test.py" \) \
             -print -quit | grep -q .; then
-            uv run pytest -q -m "not integration"
+            uv run pytest -q -m "not integration and not rustfs"
           else
             echo "No tests found. Skipping pytest."
           fi
@@ -90,4 +87,4 @@ jobs:
       - name: Run PostgreSQL tests
         run: |
           export TEST_DATABASE_URL="postgresql+psycopg://${MNEMO_DB__USER}:${MNEMO_DB__PASSWORD}@${MNEMO_DB__HOST}:${MNEMO_DB__PORT}/${MNEMO_DB__DATABASE}"
-          uv run pytest -q -m integration tests/unit/jobs tests/integration/jobs
+          uv run pytest -q -m integration

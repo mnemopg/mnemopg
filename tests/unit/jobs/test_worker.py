@@ -9,7 +9,7 @@ from mnemopg.jobs.worker import Worker
 
 
 def test_run_once_dispatches_job_and_completes_it(clock):
-    queue = InMemoryQueue(lambda: clock[0])
+    queue = InMemoryQueue(clock)
     registry = HandlerRegistry()
     handled = []
 
@@ -27,7 +27,7 @@ def test_run_once_dispatches_job_and_completes_it(clock):
 
 
 def test_unknown_kind_fails_job(clock):
-    queue = InMemoryQueue(lambda: clock[0])
+    queue = InMemoryQueue(clock)
     worker = Worker(queue, HandlerRegistry(), "worker")
     task = queue.enqueue("unknown")
     assert worker.run_once() is True
@@ -37,7 +37,7 @@ def test_unknown_kind_fails_job(clock):
 
 
 def test_permanent_error_is_not_retried(clock):
-    queue = InMemoryQueue(lambda: clock[0])
+    queue = InMemoryQueue(clock)
     registry = HandlerRegistry()
 
     @registry.register("parse")
@@ -53,7 +53,7 @@ def test_permanent_error_is_not_retried(clock):
 
 
 def test_transient_error_backs_off_and_stops_at_attempt_limit(clock):
-    queue = InMemoryQueue(lambda: clock[0])
+    queue = InMemoryQueue(clock)
     registry = HandlerRegistry()
 
     @registry.register("parse")
@@ -67,9 +67,9 @@ def test_transient_error_backs_off_and_stops_at_attempt_limit(clock):
         stored = queue.get(task.id)
         assert stored.status is TaskStatus.PENDING
         assert stored.attempts == attempt
-        assert stored.available_at == clock[0] + timedelta(seconds=delay)
+        assert stored.available_at == clock() + timedelta(seconds=delay)
         assert worker.run_once() is False
-        clock[0] = stored.available_at
+        clock.advance(timedelta(seconds=delay))
     assert worker.run_once()
     stored = queue.get(task.id)
     assert stored.status is TaskStatus.FAILED
@@ -77,7 +77,7 @@ def test_transient_error_backs_off_and_stops_at_attempt_limit(clock):
 
 
 def test_stop_releases_interrupted_job_and_exits_loop(clock):
-    queue = InMemoryQueue(lambda: clock[0])
+    queue = InMemoryQueue(clock)
     registry = HandlerRegistry()
     worker = Worker(queue, registry, "worker")
 
