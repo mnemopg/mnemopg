@@ -11,3 +11,4 @@ wheels/
 .venv
 scripts/s3_smoke.py
 compose.override.yml
+/.worktrees/
