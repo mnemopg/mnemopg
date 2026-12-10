@@ -36,7 +36,7 @@ def api_client(monkeypatch, session_scope):
     settings = SimpleNamespace(
         log_level="WARNING",
         # Лимиты теперь читаются из группы documents (см. get_upload_limits).
-        documents=SimpleNamespace(
+        document=SimpleNamespace(
             max_upload_bytes=MAX_BYTES,
             max_filename_length=500,
             read_chunk_bytes=1024 * 1024,

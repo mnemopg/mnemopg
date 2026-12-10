@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from mnemopg.config import get_settings
+from mnemopg.api.errors import register_error_handlers
 from mnemopg.db.db_helper import get_db_helper
 from mnemopg.jobs.pg_queue import PgQueue
 from mnemopg.setup_logging import setup_logging
@@ -17,6 +18,7 @@ from .routers.health import router as health_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    register_error_handlers(app=app)
     settings = get_settings()
     setup_logging(settings.log_level)
     storage = storage_factory(
