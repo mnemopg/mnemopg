@@ -9,5 +9,9 @@ wheels/
 # Virtual environments
 .env*
 .venv
+
+# Local worktrees and test artifacts
+/.worktrees/
+
 scripts/s3_smoke.py
 compose.override.yml

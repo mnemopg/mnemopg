@@ -79,6 +79,7 @@ class MnemopgSettings(BaseSettings):
     storage: FSSettings
     log_level: str
     worker: WorkerSettings = WorkerSettings()
+    max_upload_bytes: Annotated[int, Field(gt=0)] = 50 * 1024 * 1024
 
     def get_db_url(self):
         url = URL.create(

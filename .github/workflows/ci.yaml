@@ -86,5 +86,7 @@ jobs:
 
       - name: Run PostgreSQL tests
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libmagic1
           export TEST_DATABASE_URL="postgresql+psycopg://${MNEMO_DB__USER}:${MNEMO_DB__PASSWORD}@${MNEMO_DB__HOST}:${MNEMO_DB__PORT}/${MNEMO_DB__DATABASE}"
           uv run pytest -q -m integration
