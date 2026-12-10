@@ -1,7 +1,8 @@
-from sqlalchemy.orm import Session
 from datetime import timedelta
 from typing import Any, Protocol
 from uuid import UUID
+
+from sqlalchemy.orm import Session
 
 from mnemopg.jobs.models import Task
 
