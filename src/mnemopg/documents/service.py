@@ -48,7 +48,7 @@ def upload_document(
     declared_size: int | None,
     limits: UploadLimits,
 ) -> UploadResult:
-    file = validate_pdf(stream, filename, declared_size, limits.max_bytes)
+    file = validate_pdf(stream, filename, declared_size, limits)
     if session.get(Collection, collection_id) is None:
         raise CollectionNotFound("Коллекция не найдена")
 
@@ -72,7 +72,7 @@ def upload_version(
     declared_size: int | None,
     limits: UploadLimits,
 ) -> UploadResult:
-    file = validate_pdf(stream, filename, declared_size, limits.max_bytes)
+    file = validate_pdf(stream, filename, declared_size, limits)
     document = session.get(Document, document_id)
     if document is None:
         raise DocumentNotFound("Документ не найден")
