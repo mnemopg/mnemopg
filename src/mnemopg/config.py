@@ -65,6 +65,13 @@ class WorkerSettings(BaseModel):
     ] = 300.0
 
 
+class DocumentsSettings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    max_upload_bytes: int = 50 * 1024 * 1024
+    max_filename_length: int = 500
+    read_chunk_bytes: int = 1024 * 1024
+
+
 class MnemopgSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env.api",
@@ -79,7 +86,7 @@ class MnemopgSettings(BaseSettings):
     storage: FSSettings
     log_level: str
     worker: WorkerSettings = WorkerSettings()
-    max_upload_bytes: Annotated[int, Field(gt=0)] = 50 * 1024 * 1024
+    document: DocumentsSettings = DocumentsSettings()
 
     def get_db_url(self):
         url = URL.create(
