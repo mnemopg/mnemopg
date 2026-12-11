@@ -83,6 +83,11 @@ class QwenEmbeddingSettings(BaseModel):
         if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
             raise ValueError("Qwen base URL must use HTTPS and have no credentials, query, or fragment")
         return url
+class DocumentsSettings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    max_upload_bytes: int = 50 * 1024 * 1024
+    max_filename_length: int = 500
+    read_chunk_bytes: int = 1024 * 1024
 
 
 class MnemopgSettings(BaseSettings):
@@ -100,6 +105,7 @@ class MnemopgSettings(BaseSettings):
     log_level: str
     worker: WorkerSettings = WorkerSettings()
     qwen_embeddings: QwenEmbeddingSettings | None = None
+    document: DocumentsSettings = DocumentsSettings()
 
     def get_db_url(self):
         url = URL.create(

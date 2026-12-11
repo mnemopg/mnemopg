@@ -2,6 +2,8 @@ from datetime import timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
+from sqlalchemy.orm import Session
+
 from mnemopg.jobs.models import Task
 
 
@@ -13,6 +15,7 @@ class Queue(Protocol):
         max_attempts: int = 3,
         dedup_key: str | None = None,
         document_version_id: UUID | None = None,
+        session: Session | None = None,
     ) -> Task: ...
 
     def get(

@@ -1,7 +1,7 @@
 # src/mnemopg/jobs/pg_queue.py
 import logging
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -29,7 +29,7 @@ def _utcnow() -> datetime:
 class PgQueue:
     """Очередь заданий на таблице processing_jobs (SKIP LOCKED + аренда).
 
-    Каждая операция выполняется в отдельной короткой транзакции.
+    По умолчанию операции используют отдельные короткие транзакции.
     """
 
     def __init__(self, session_scope: SessionScope, clock: Clock = _utcnow) -> None:
@@ -43,9 +43,12 @@ class PgQueue:
         max_attempts: int = 3,
         dedup_key: str | None = None,
         document_version_id: UUID | None = None,
+        *,
+        session: Session | None = None,
     ) -> Task:
         """Ставит задание. Если активное задание с таким dedup_key уже
-        есть, возвращает его вместо создания нового."""
+        есть, возвращает его вместо создания нового. Переданная сессия
+        принадлежит вызывающему коду, который отвечает за commit."""
         insert_stmt = (
             pg_insert(ProcessingJob)
             .values(
@@ -64,7 +67,8 @@ class PgQueue:
             )
             .returning(ProcessingJob)
         )
-        with self._session_scope() as session:
+        scope = self._session_scope() if session is None else nullcontext(session)
+        with scope as session:
             # Повторы на случай гонки: активное задание могло завершиться
             # между конфликтом вставки и чтением.
             for _ in range(3):
