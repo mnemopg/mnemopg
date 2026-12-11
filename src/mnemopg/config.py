@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -65,6 +65,24 @@ class WorkerSettings(BaseModel):
     ] = 300.0
 
 
+class QwenEmbeddingSettings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    api_key: SecretStr
+    base_url: HttpUrl
+    model_name: str = "text-embedding-v4"
+    # Local revision of the model configuration, part of the registry key.
+    version: Annotated[str, Field(min_length=1, max_length=50)] = "1"
+    dimension: Annotated[int, Field(gt=0)] = 1024
+    timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 15.0
+    max_attempts: Annotated[int, Field(ge=1, le=5)] = 3
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, url: HttpUrl) -> HttpUrl:
+        if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
+            raise ValueError("Qwen base URL must use HTTPS and have no credentials, query, or fragment")
+        return url
 class DocumentsSettings(BaseModel):
     model_config = ConfigDict(frozen=True)
     max_upload_bytes: int = 50 * 1024 * 1024
@@ -86,6 +104,7 @@ class MnemopgSettings(BaseSettings):
     storage: FSSettings
     log_level: str
     worker: WorkerSettings = WorkerSettings()
+    qwen_embeddings: QwenEmbeddingSettings | None = None
     document: DocumentsSettings = DocumentsSettings()
 
     def get_db_url(self):
