@@ -1,12 +1,12 @@
-"""Обработка загруженной версии документа: оригинал из хранилища -> разбор -> чанки.
+"""Обработка загруженной версии документа: оригинал из хранилища -> разбор -> чанки -> эмбеддинги.
 
 Оркестрация живёт отдельно от jobs (ADR D-16): jobs не знает о документах,
 а этот модуль зависит от parsing, chunking, storage и db.
 
 Каждая стадия выполняется в своей короткой транзакции. Если задание упадёт
 на чанкинге, разбор уже сохранён, и повторная попытка его не повторяет:
-parse_document_version и chunk_parsed_document работают по принципу
-"взять готовое или создать" (уникальные ключи в БД).
+parse_document_version, chunk_parsed_document и embed_chunking_run работают по
+принципу "взять готовое или создать" (уникальные ключи в БД).
 """
 
 import logging
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from mnemopg.chunking import ChunkingStrategy, FixedSizeStrategy, chunk_parsed_document
 from mnemopg.db.models import DocumentVersion
+from mnemopg.embeddings import EmbeddingProvider, embed_chunking_run
 from mnemopg.jobs.errors import Interrupted, PermanentError, TransientError
 from mnemopg.jobs.models import Task
 from mnemopg.parsing import parse_document_version
@@ -40,6 +41,7 @@ class IngestResult:
     document_version_id: UUID
     parsed_document_id: UUID
     chunking_run_id: UUID
+    embedding_model_id: UUID
 
 
 def ingest_document_version(
@@ -48,10 +50,14 @@ def ingest_document_version(
     *,
     session_scope: SessionScope,
     storage: S3Storage,
+    provider: EmbeddingProvider | None,
     strategy: ChunkingStrategy = DEFAULT_STRATEGY,
 ) -> IngestResult:
-    """Разбирает версию документа и строит чанки. Повторный запуск безопасен."""
+    """Разбирает версию документа, строит чанки и эмбеддинги. Повторный запуск безопасен."""
     version_id = _version_id(task)
+    if provider is None:
+        # Ошибка настройки, а не сбой сети: повтор без перезапуска Worker не поможет.
+        raise PermanentError("embedding provider is not configured (set MNEMO_QWEN_EMBEDDINGS__*)")
 
     with session_scope() as session:
         version = session.get(DocumentVersion, version_id)
@@ -70,8 +76,12 @@ def ingest_document_version(
     with session_scope() as session:
         run_id = chunk_parsed_document(session, parsed_id, strategy).id
 
-    logger.info("document version %s: parsed %s, chunking run %s", version_id, parsed_id, run_id)
-    return IngestResult(version_id, parsed_id, run_id)
+    _check_stop(stop)
+    with session_scope() as session:
+        model_id = embed_chunking_run(session, run_id, provider).id
+
+    logger.info("document version %s: parsed %s, chunking run %s, embedding model %s", version_id, parsed_id, run_id, model_id)
+    return IngestResult(version_id, parsed_id, run_id, model_id)
 
 
 def _version_id(task: Task) -> UUID:

@@ -5,7 +5,8 @@ from mnemopg.jobs.models import Task
 
 # Обработчик получает задание и флаг остановки. Долгие обработчики
 # проверяют флаг в безопасных точках и бросают Interrupted.
-Handler = Callable[[Task, threading.Event], None]
+# Возвращаемое значение Worker не использует, поэтому тип object.
+Handler = Callable[[Task, threading.Event], object]
 
 
 class HandlerRegistry:

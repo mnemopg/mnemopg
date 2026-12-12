@@ -1,15 +1,22 @@
+import logging
 import os
 import signal
 import socket
 from datetime import timedelta
+from functools import partial
 from uuid import uuid4
 
 from mnemopg.config import get_settings  # подстройте под ваш config.py
 from mnemopg.db.db_helper import get_db_helper
+from mnemopg.embeddings import QwenEmbeddingProvider
+from mnemopg.ingestion import ingest_document_version
 from mnemopg.jobs import Worker
 from mnemopg.jobs.handlers import build_registry
 from mnemopg.jobs.pg_queue import PgQueue
 from mnemopg.setup_logging import setup_logging
+from mnemopg.storage.s3_helper import storage_factory
+
+logger = logging.getLogger(__name__)
 
 
 def main() -> None:
@@ -24,9 +31,15 @@ def main() -> None:
 
     db = get_db_helper(settings)
 
+    storage = storage_factory(settings)
+    provider = QwenEmbeddingProvider(settings.qwen_embeddings) if settings.qwen_embeddings else None
+    if provider is None:
+        logger.warning("MNEMO_QWEN_EMBEDDINGS__* is not set: ingestion jobs will fail")
+    ingest = partial(ingest_document_version, session_scope=db.session_scope, storage=storage, provider=provider)
+
     worker = Worker(
         queue=PgQueue(session_scope=db.session_scope),
-        registry=build_registry(),
+        registry=build_registry(ingest=ingest),
         owner=owner,
         poll_interval=cfg.poll_interval,
         lease=timedelta(seconds=cfg.lease_seconds),
