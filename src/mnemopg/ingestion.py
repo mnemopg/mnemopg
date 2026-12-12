@@ -1,0 +1,105 @@
+"""Обработка загруженной версии документа: оригинал из хранилища -> разбор -> чанки.
+
+Оркестрация живёт отдельно от jobs (ADR D-16): jobs не знает о документах,
+а этот модуль зависит от parsing, chunking, storage и db.
+
+Каждая стадия выполняется в своей короткой транзакции. Если задание упадёт
+на чанкинге, разбор уже сохранён, и повторная попытка его не повторяет:
+parse_document_version и chunk_parsed_document работают по принципу
+"взять готовое или создать" (уникальные ключи в БД).
+"""
+
+import logging
+import threading
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from io import BytesIO
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from mnemopg.chunking import ChunkingStrategy, FixedSizeStrategy, chunk_parsed_document
+from mnemopg.db.models import DocumentVersion
+from mnemopg.jobs.errors import Interrupted, PermanentError, TransientError
+from mnemopg.jobs.models import Task
+from mnemopg.parsing import parse_document_version
+from mnemopg.storage.s3 import S3Storage, get_object
+from mnemopg.storage.storage_exceptions import StorageError
+
+logger = logging.getLogger(__name__)
+
+SessionScope = Callable[[], AbstractContextManager[Session]]
+
+# Рабочие значения, подлежат уточнению по результатам экспериментов.
+DEFAULT_STRATEGY = FixedSizeStrategy(chunk_size=1000, chunk_overlap=200)
+
+
+@dataclass(frozen=True, slots=True)
+class IngestResult:
+    document_version_id: UUID
+    parsed_document_id: UUID
+    chunking_run_id: UUID
+
+
+def ingest_document_version(
+    task: Task,
+    stop: threading.Event,
+    *,
+    session_scope: SessionScope,
+    storage: S3Storage,
+    strategy: ChunkingStrategy = DEFAULT_STRATEGY,
+) -> IngestResult:
+    """Разбирает версию документа и строит чанки. Повторный запуск безопасен."""
+    version_id = _version_id(task)
+
+    with session_scope() as session:
+        version = session.get(DocumentVersion, version_id)
+        if version is None:
+            raise PermanentError(f"document version {version_id} does not exist")
+        storage_key = version.storage_key
+
+    _check_stop(stop)
+    source = _download(storage, storage_key)
+
+    _check_stop(stop)
+    with session_scope() as session:
+        parsed_id = parse_document_version(session, version_id, source).id
+
+    _check_stop(stop)
+    with session_scope() as session:
+        run_id = chunk_parsed_document(session, parsed_id, strategy).id
+
+    logger.info("document version %s: parsed %s, chunking run %s", version_id, parsed_id, run_id)
+    return IngestResult(version_id, parsed_id, run_id)
+
+
+def _version_id(task: Task) -> UUID:
+    raw = task.payload.get("document_version_id")
+    if not isinstance(raw, str):
+        raise PermanentError("payload must contain document_version_id")
+    try:
+        return UUID(raw)
+    except ValueError as exc:
+        raise PermanentError("document_version_id is not a valid UUID") from exc
+
+
+def _check_stop(stop: threading.Event) -> None:
+    """Кооперативная остановка: Worker вернёт задание в очередь."""
+    if stop.is_set():
+        raise Interrupted
+
+
+def _download(storage: S3Storage, key: str) -> BytesIO:
+    """Скачивает оригинал целиком: pypdf нужен поток с произвольным доступом."""
+    try:
+        body = get_object(storage, key)
+        try:
+            data = body.read()
+        finally:
+            body.close()
+    except StorageError as exc:
+        if exc.retryable:
+            raise TransientError(f"storage is unavailable: {type(exc).__name__}") from exc
+        raise PermanentError(f"cannot read original {key}: {type(exc).__name__}") from exc
+    return BytesIO(data)
