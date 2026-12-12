@@ -6,10 +6,11 @@ import pytest
 from mnemopg.jobs.errors import Interrupted, PermanentError, TransientError
 from mnemopg.jobs.handlers import build_registry
 from mnemopg.jobs.memory_queue import InMemoryQueue
+from mnemopg.jobs.names import INGEST_JOB
 
 
 def test_registered_handlers(clock):
-    registry = build_registry()
+    registry = build_registry(enable_stubs=True)
     queue = InMemoryQueue(clock)
     stop = Event()
 
@@ -30,3 +31,18 @@ def test_registered_handlers(clock):
     stop.set()
     with pytest.raises(Interrupted):
         registry.get(sleep.kind)(sleep, stop)
+
+
+def test_stubs_are_disabled_by_default():
+    registry = build_registry()
+
+    assert registry.get("stub.noop") is None
+
+
+def test_ingest_handler_is_registered():
+    def ingest(task, stop):
+        pass
+
+    registry = build_registry(ingest=ingest)
+
+    assert registry.get(INGEST_JOB) is ingest

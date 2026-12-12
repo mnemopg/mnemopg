@@ -63,6 +63,8 @@ class WorkerSettings(BaseModel):
             gt=0,
         ),
     ] = 300.0
+    # Тестовые обработчики stub.* нужны только в разработке: MNEMO_WORKER__ENABLE_STUBS=true.
+    enable_stubs: bool = False
 
 
 class QwenEmbeddingSettings(BaseModel):

@@ -39,7 +39,7 @@ def main() -> None:
 
     worker = Worker(
         queue=PgQueue(session_scope=db.session_scope),
-        registry=build_registry(ingest=ingest),
+        registry=build_registry(ingest=ingest, enable_stubs=cfg.enable_stubs),
         owner=owner,
         poll_interval=cfg.poll_interval,
         lease=timedelta(seconds=cfg.lease_seconds),
