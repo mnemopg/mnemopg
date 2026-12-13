@@ -15,7 +15,7 @@ class Queue(Protocol):
         max_attempts: int = 3,
         dedup_key: str | None = None,
         document_version_id: UUID | None = None,
-        session: Session | None = None,
+        session_scope: Session | None = None,
     ) -> Task: ...
 
     def get(
