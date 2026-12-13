@@ -114,7 +114,7 @@ queued|running ──► cancelled
 
 ### D-18. Обработчик `ingest_document_version` и идемпотентность (реализация, issue #40)
 
-**Решение.** Оркестрация живёт в отдельном модуле `mnemopg/ingestion.py` (предложение из D-16 принято). Функция `ingest_document_version(task, stop, *, session_scope, storage, provider, strategy)` получает зависимости аргументами. Точка входа Worker (`jobs/__main__.py`) подставляет их через `functools.partial` и передаёт готовый обработчик в `build_registry(ingest=...)`. Пакет `jobs` предметные модули не импортирует.
+**Решение.** Оркестрация живёт в отдельном пакете `mnemopg/ingestion/` (предложение из D-16 принято): `pipeline.py` содержит сценарий, `errors.py` переводит ошибки доменных модулей в ошибки заданий. Функция `ingest_document_version(task, stop, *, session_scope, storage, provider, strategy)` получает зависимости аргументами. Точка входа Worker (`jobs/__main__.py`) подставляет их через `functools.partial` и передаёт готовый обработчик в `build_registry(ingest=...)`. Пакет `jobs` предметные модули не импортирует.
 
 **Стадии.** Проверка payload и версии → скачивание оригинала из хранилища → разбор → чанкинг → эмбеддинги. Между стадиями проверяется флаг остановки (`Interrupted`). Каждая стадия выполняется в своей короткой транзакции, скачивание идёт вне транзакции.
 
@@ -128,17 +128,20 @@ queued|running ──► cancelled
 
 Если задание упало на поздней стадии, ранние уже сохранены и при повторе пропускаются. Если всё готово, повтор ничего не меняет и не обращается к провайдеру эмбеддингов. Проверяется интеграционным тестом `tests/integration/ingestion/test_ingest.py`.
 
-**Классификация ошибок.**
+**Классификация ошибок.** Доменные модули (`storage`, `parsing`, `chunking`, `embeddings`) о заданиях ничего не знают: каждый бросает собственные исключения с атрибутом `retryable`. Перевод в ошибки заданий выполняется в одном месте, `ingestion/errors.py` (`translating(stage)`): `retryable=True` даёт `TransientError` (повтор с backoff), иначе `PermanentError` (`failed` сразу). Сообщение содержит имя стадии и тип исключения, секреты в него не попадают.
 
 | Ситуация | Исключение | Результат |
 | --- | --- | --- |
-| Хранилище недоступно (`StorageError.retryable`) | `TransientError` | Повтор с backoff |
-| Объекта нет, нет доступа к хранилищу | `PermanentError` | `failed` сразу |
-| Битый или зашифрованный PDF (`PdfParseError`) | `PermanentError` | `failed` сразу |
-| Некорректный payload, версии нет в БД | `PermanentError` | `failed` сразу |
-| Провайдер эмбеддингов не настроен | `PermanentError` | `failed` сразу, ошибка настройки |
-| Ошибки провайдера эмбеддингов | `TransientError` или `PermanentError` по правилам `embeddings.py` | Повтор или `failed` |
+| Хранилище недоступно | `StorageUnavailableError` (`retryable=True`) | `TransientError`, повтор |
+| Объекта нет, нет доступа к хранилищу | `ObjectNotFoundError`, `StorageAccessError` | `PermanentError` |
+| Битый или зашифрованный PDF | `PdfParseError` | `PermanentError`, `failed` сразу |
+| Нет разбора, неверный диапазон чанка | `ParsedDocumentNotFoundError`, `InvalidChunkSpanError` | `PermanentError` |
+| Провайдер эмбеддингов недоступен (сеть, таймаут, 408/429/5xx) | `EmbeddingUnavailableError` (`retryable=True`) | `TransientError`, повтор |
+| Провайдер отклонил запрос, некорректные векторы, смена размерности модели | `EmbeddingRequestError`, `InvalidEmbeddingError`, `EmbeddingConfigError` | `PermanentError` |
+| Некорректный payload, версии нет в БД, провайдер не настроен | проверяются в самом обработчике | `PermanentError` |
 | Остановка Worker (SIGTERM) | `Interrupted` | Задание возвращается в очередь, попытка не расходуется |
+
+Непредвиденные исключения (не из доменных модулей) обрабатывает правило `default_is_retryable`: повтор до исчерпания попыток.
 
 **Заглушки.** Обработчики `stub.*` регистрируются только при `MNEMO_WORKER__ENABLE_STUBS=true` (по умолчанию выключено).
 
