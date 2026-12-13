@@ -85,6 +85,8 @@ class QwenEmbeddingSettings(BaseModel):
         if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
             raise ValueError("Qwen base URL must use HTTPS and have no credentials, query, or fragment")
         return url
+
+
 class DocumentsSettings(BaseModel):
     model_config = ConfigDict(frozen=True)
     max_upload_bytes: int = 50 * 1024 * 1024

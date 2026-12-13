@@ -1,0 +1,27 @@
+# embeddings/__init__.py
+"""Public interface of the embeddings module. Other modules import only from here."""
+
+from mnemopg.embeddings.errors import (
+    ChunkingRunNotFoundError,
+    EmbeddingConfigError,
+    EmbeddingError,
+    EmbeddingRequestError,
+    EmbeddingUnavailableError,
+    InvalidEmbeddingError,
+)
+from mnemopg.embeddings.provider import EmbeddingModelSpec, EmbeddingProvider
+from mnemopg.embeddings.qwen import QwenEmbeddingProvider
+from mnemopg.embeddings.service import embed_chunking_run
+
+__all__ = [
+    "ChunkingRunNotFoundError",
+    "EmbeddingConfigError",
+    "EmbeddingError",
+    "EmbeddingModelSpec",
+    "EmbeddingProvider",
+    "EmbeddingRequestError",
+    "EmbeddingUnavailableError",
+    "InvalidEmbeddingError",
+    "QwenEmbeddingProvider",
+    "embed_chunking_run",
+]
