@@ -10,7 +10,7 @@ import pytest
 
 from mnemopg.ingestion import ingest_document_version
 from mnemopg.jobs import InMemoryQueue, Worker
-from mnemopg.jobs.errors import Interrupted, PermanentError, TransientError, default_is_retryable
+from mnemopg.jobs.errors import Interrupted, PermanentError, TransientError
 from mnemopg.jobs.handlers import build_registry
 from mnemopg.jobs.models import Task, TaskStatus
 from mnemopg.jobs.names import INGEST_JOB
@@ -49,9 +49,9 @@ def stages(monkeypatch):
         calls.append("embed")
         return SimpleNamespace(id=uuid4())
 
-    monkeypatch.setattr("mnemopg.ingestion.parse_document_version", parse)
-    monkeypatch.setattr("mnemopg.ingestion.chunk_parsed_document", chunk)
-    monkeypatch.setattr("mnemopg.ingestion.embed_chunking_run", embed)
+    monkeypatch.setattr("mnemopg.ingestion.pipeline.parse_document_version", parse)
+    monkeypatch.setattr("mnemopg.ingestion.pipeline.chunk_parsed_document", chunk)
+    monkeypatch.setattr("mnemopg.ingestion.pipeline.embed_chunking_run", embed)
     return calls
 
 
@@ -126,7 +126,7 @@ def test_stop_between_stages_skips_the_rest(monkeypatch, stages):
         stop.set()
         return SimpleNamespace(id=uuid4())
 
-    monkeypatch.setattr("mnemopg.ingestion.parse_document_version", parse_and_stop)
+    monkeypatch.setattr("mnemopg.ingestion.pipeline.parse_document_version", parse_and_stop)
 
     with pytest.raises(Interrupted):
         make_handler()(make_task(), stop)
@@ -145,7 +145,7 @@ def test_worker_fails_broken_pdf_immediately(clock, monkeypatch, stages):
     def broken(session, version_id, source):
         raise PdfParseError("Could not read the PDF")
 
-    monkeypatch.setattr("mnemopg.ingestion.parse_document_version", broken)
+    monkeypatch.setattr("mnemopg.ingestion.pipeline.parse_document_version", broken)
     queue, worker, task = make_worker(clock, make_handler())
 
     worker.run_once()
@@ -153,7 +153,7 @@ def test_worker_fails_broken_pdf_immediately(clock, monkeypatch, stages):
     stored = queue.get(task.id)
     assert stored.status is TaskStatus.FAILED
     assert stored.attempts == 1
-    assert not default_is_retryable(PdfParseError("x"))
+    assert "PdfParseError" in stored.errors  # причина видна в записи задания
 
 
 def test_worker_retries_when_storage_is_down(clock, stages):

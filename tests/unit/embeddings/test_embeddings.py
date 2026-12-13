@@ -5,15 +5,41 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.orm import Session
 
-from mnemopg.config import QwenEmbeddingSettings
 from mnemopg.db.models import EmbeddingModel
 from mnemopg.embeddings import (
+    ChunkingRunNotFoundError,
+    EmbeddingConfigError,
     EmbeddingModelSpec,
     EmbeddingProvider,
+    EmbeddingRequestError,
+    EmbeddingUnavailableError,
+    InvalidEmbeddingError,
     QwenEmbeddingProvider,
     embed_chunking_run,
 )
-from mnemopg.jobs.errors import PermanentError, TransientError
+
+BASE_URL = "https://qwen.example/compatible-mode/v1"
+
+
+def make_provider(**overrides) -> QwenEmbeddingProvider:
+    """Провайдер получает настройки обычными аргументами, а не объектом config."""
+    params = {
+        "base_url": BASE_URL,
+        "api_key": "test-key",
+        "model_name": "text-embedding-v4",
+        "version": "1",
+        "dimension": 1024,
+        "timeout_seconds": 15.0,
+        "max_attempts": 3,
+        "sleep_func": Mock(),
+    }
+    params.update(overrides)
+    return QwenEmbeddingProvider(**params)
+
+
+def make_response(status: int, payload: dict | None = None) -> Mock:
+    body = json.dumps(payload).encode() if payload is not None else b""
+    return Mock(status=status, **{"read.return_value": body})
 
 
 def test_stores_missing_embeddings_in_batches() -> None:
@@ -67,39 +93,82 @@ def test_rejects_invalid_vectors(vectors, message) -> None:
     provider.model = EmbeddingModelSpec("fake", "test", "1", 2)
     provider.embed.return_value = vectors
 
-    with pytest.raises(PermanentError, match=message):
+    with pytest.raises(InvalidEmbeddingError, match=message) as error:
         embed_chunking_run(session, uuid4(), provider)
 
+    assert error.value.retryable is False
     session.execute.assert_called_once()
+
+
+def test_missing_chunking_run_is_reported() -> None:
+    session = MagicMock(spec=Session)
+    session.get.return_value = None
+    provider = Mock(spec=EmbeddingProvider)
+    provider.model = EmbeddingModelSpec("fake", "test", "1", 2)
+
+    with pytest.raises(ChunkingRunNotFoundError):
+        embed_chunking_run(session, uuid4(), provider)
+
+    provider.embed.assert_not_called()
+
+
+def test_changed_model_dimension_requires_a_new_version() -> None:
+    session = MagicMock(spec=Session)
+    session.scalar.return_value = EmbeddingModel(id=uuid4(), dimension=3)
+    provider = Mock(spec=EmbeddingProvider)
+    provider.model = EmbeddingModelSpec("fake", "test", "1", 2)
+
+    with pytest.raises(EmbeddingConfigError, match="new version"):
+        embed_chunking_run(session, uuid4(), provider)
+
+    provider.embed.assert_not_called()
+
+
+def test_non_positive_batch_size_is_a_config_error() -> None:
+    provider = Mock(spec=EmbeddingProvider)
+    provider.model = EmbeddingModelSpec("fake", "test", "1", 2)
+
+    with pytest.raises(EmbeddingConfigError):
+        embed_chunking_run(MagicMock(spec=Session), uuid4(), provider, batch_size=0)
+
+
+def test_qwen_exposes_model_identity() -> None:
+    provider = make_provider(dimension=2, version="3")
+
+    assert provider.model == EmbeddingModelSpec("qwen", "text-embedding-v4", "3", 2)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"base_url": "http://qwen.example/v1"}, {"base_url": "not a url"}, {"max_attempts": 0}],
+)
+def test_qwen_rejects_invalid_parameters(overrides) -> None:
+    with pytest.raises(ValueError):
+        make_provider(**overrides)
 
 
 def test_qwen_retries_and_orders_response_by_index(monkeypatch) -> None:
     connection = Mock()
     connection.getresponse.side_effect = [
-        Mock(status=429),
-        Mock(
-            status=200,
-            **{
-                "read.return_value": json.dumps(
-                    {
-                        "data": [
-                            {"index": 1, "embedding": [0.0, 1.0]},
-                            {"index": 0, "embedding": [1.0, 0.0]},
-                        ]
-                    }
-                ).encode(),
+        make_response(429),
+        make_response(
+            200,
+            {
+                "data": [
+                    {"index": 1, "embedding": [0.0, 1.0]},
+                    {"index": 0, "embedding": [1.0, 0.0]},
+                ]
             },
         ),
     ]
     connect = Mock(return_value=connection)
-    monkeypatch.setattr("mnemopg.embeddings.HTTPSConnection", connect)
+    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", connect)
     delay = Mock()
-    monkeypatch.setattr("mnemopg.embeddings.sleep", delay)
-    provider = QwenEmbeddingProvider(QwenEmbeddingSettings(base_url="https://qwen.example/compatible-mode/v1", api_key="test-key", dimension=2, timeout_seconds=5))
+    provider = make_provider(dimension=2, timeout_seconds=5, sleep_func=delay)
 
     assert provider.embed(["first", "second"]) == [[1.0, 0.0], [0.0, 1.0]]
 
-    assert connect.call_args_list == [call("qwen.example", port=443, timeout=5)] * 2
+    assert connect.call_args_list == [call("qwen.example", port=None, timeout=5)] * 2
     assert connection.close.call_count == 2
     delay.assert_called_once_with(1)
     assert connection.request.call_args.args == ("POST", "/compatible-mode/v1/embeddings")
@@ -108,23 +177,52 @@ def test_qwen_retries_and_orders_response_by_index(monkeypatch) -> None:
     assert json.loads(request["body"])["input"] == ["first", "second"]
 
 
-@pytest.mark.parametrize("status,error,attempts", [(401, PermanentError, 1), (503, TransientError, 2)])
-def test_qwen_bounds_retries(monkeypatch, status, error, attempts) -> None:
+@pytest.mark.parametrize(
+    "status,error,attempts,retryable",
+    [
+        (401, EmbeddingRequestError, 1, False),
+        (503, EmbeddingUnavailableError, 2, True),
+    ],
+)
+def test_qwen_bounds_retries_and_hides_the_key(monkeypatch, status, error, attempts, retryable) -> None:
     connection = Mock()
     connection.getresponse.return_value.status = status
     connect = Mock(return_value=connection)
-    monkeypatch.setattr("mnemopg.embeddings.HTTPSConnection", connect)
-    monkeypatch.setattr("mnemopg.embeddings.sleep", Mock())
-    provider = QwenEmbeddingProvider(QwenEmbeddingSettings(base_url="https://qwen.example/compatible-mode/v1", api_key="test-key", max_attempts=2))
+    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", connect)
+    provider = make_provider(max_attempts=2)
 
-    with pytest.raises(error, match=str(status)):
+    with pytest.raises(error, match=str(status)) as raised:
         provider.embed(["text"])
 
     assert connect.call_count == attempts
+    assert raised.value.retryable is retryable
+    assert "test-key" not in str(raised.value)
+
+
+def test_qwen_connection_failure_is_unavailable(monkeypatch) -> None:
+    connection = Mock()
+    connection.request.side_effect = OSError("connection reset")
+    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", Mock(return_value=connection))
+    provider = make_provider(max_attempts=2)
+
+    with pytest.raises(EmbeddingUnavailableError):
+        provider.embed(["text"])
+
+    assert connection.close.call_count == 2
+
+
+def test_qwen_malformed_response_is_a_request_error(monkeypatch) -> None:
+    connection = Mock()
+    connection.getresponse.return_value = make_response(200, {"data": [{"index": 5, "embedding": [1.0]}]})
+    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", Mock(return_value=connection))
+    provider = make_provider()
+
+    with pytest.raises(EmbeddingRequestError, match="Malformed"):
+        provider.embed(["text"])
 
 
 def test_qwen_splits_large_batches_in_input_order(monkeypatch):
-    provider = QwenEmbeddingProvider(QwenEmbeddingSettings(base_url="https://qwen.example/compatible-mode/v1", api_key="test-key"))
+    provider = make_provider()
     batches = Mock(side_effect=lambda texts: [[float(text)] for text in texts])
     monkeypatch.setattr(provider, "_embed_batch", batches)
 
