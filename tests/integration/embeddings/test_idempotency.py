@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from mnemopg.chunking import FixedSizeStrategy, chunk_parsed_document
 from mnemopg.db.models import Collection, Document, DocumentVersion, Embedding, EmbeddingModel, ParsedDocument
-from mnemopg.embeddings import QwenEmbeddingProvider, embed_chunking_run
+from mnemopg.embeddings import QwenEmbeddingProvider, embed_chunking_run, openai_compat
 
 pytestmark = pytest.mark.integration
 
@@ -32,7 +32,7 @@ def test_qwen_embeddings_are_idempotent(pg_engine, monkeypatch):
         return Mock(status=200, **{"read.return_value": json.dumps({"data": data}).encode()})
 
     connection.getresponse.side_effect = respond
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", Mock(return_value=connection))
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", Mock(return_value=connection))
 
     # Keep the fixture isolated while allowing independent session commits.
     with pg_engine.connect() as db, db.begin() as outer:

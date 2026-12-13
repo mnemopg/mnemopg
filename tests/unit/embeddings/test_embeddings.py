@@ -16,6 +16,7 @@ from mnemopg.embeddings import (
     InvalidEmbeddingError,
     QwenEmbeddingProvider,
     embed_chunking_run,
+    openai_compat,
 )
 
 BASE_URL = "https://qwen.example/compatible-mode/v1"
@@ -162,7 +163,7 @@ def test_qwen_retries_and_orders_response_by_index(monkeypatch) -> None:
         ),
     ]
     connect = Mock(return_value=connection)
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", connect)
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", connect)
     delay = Mock()
     provider = make_provider(dimension=2, timeout_seconds=5, sleep_func=delay)
 
@@ -188,7 +189,7 @@ def test_qwen_bounds_retries_and_hides_the_key(monkeypatch, status, error, attem
     connection = Mock()
     connection.getresponse.return_value.status = status
     connect = Mock(return_value=connection)
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", connect)
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", connect)
     provider = make_provider(max_attempts=2)
 
     with pytest.raises(error, match=str(status)) as raised:
@@ -202,7 +203,7 @@ def test_qwen_bounds_retries_and_hides_the_key(monkeypatch, status, error, attem
 def test_qwen_connection_failure_is_unavailable(monkeypatch) -> None:
     connection = Mock()
     connection.request.side_effect = OSError("connection reset")
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", Mock(return_value=connection))
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", Mock(return_value=connection))
     provider = make_provider(max_attempts=2)
 
     with pytest.raises(EmbeddingUnavailableError):
@@ -214,7 +215,7 @@ def test_qwen_connection_failure_is_unavailable(monkeypatch) -> None:
 def test_qwen_malformed_response_is_a_request_error(monkeypatch) -> None:
     connection = Mock()
     connection.getresponse.return_value = make_response(200, {"data": [{"index": 5, "embedding": [1.0]}]})
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", Mock(return_value=connection))
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", Mock(return_value=connection))
     provider = make_provider()
 
     with pytest.raises(EmbeddingRequestError, match="Malformed"):
