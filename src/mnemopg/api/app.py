@@ -12,6 +12,7 @@ from mnemopg.storage.s3_helper import storage_factory
 
 from .routers.documents import router as documents_router
 from .routers.health import router as health_router
+from .routers.qa import router as qa_router
 
 
 @asynccontextmanager
@@ -39,3 +40,4 @@ register_error_handlers(app=app)
 
 app.include_router(health_router)
 app.include_router(documents_router)
+app.include_router(qa_router)

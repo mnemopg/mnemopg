@@ -25,3 +25,32 @@ class UploadResponse(BaseModel):
     version: int
     sha256: Annotated[str, Field(min_length=64, max_length=64)]
     job_id: UUID | None
+
+
+class AskRequest(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    top_k: Annotated[int, Field(ge=1, le=20)] | None = None
+
+
+class SourceResponse(BaseModel):
+    number: int
+    chunk_id: UUID
+    document_id: UUID
+    document_title: str
+    document_version_id: UUID
+    page_start: int
+    page_end: int
+    char_start: int
+    char_end: int
+    score: float
+    quote: str
+
+
+class AskResponse(BaseModel):
+    answer: str
+    sufficient: bool
+    cited: bool
+    sources: list[SourceResponse]
+    provider: str
+    model_name: str
+    prompt_version: str

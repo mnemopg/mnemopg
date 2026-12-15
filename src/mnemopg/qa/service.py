@@ -59,7 +59,7 @@ def answer_question(
         raise ProviderNotConfigured("LLM provider is not configured")
     with session_scope() as session:
         if session.get(Collection, collection_id) is None:
-            raise CollectionNotFound("Collection not found")
+            raise CollectionNotFound("Коллекция не найдена")
         hits = retrieve_chunks(session, question, collection_id, embedding_provider, top_k=top_k, metric=SimilarityMetric.COSINE)
     chunks = [_to_source(hit) for hit in hits if hit.score >= min_score]
     return generate_answer(question, chunks, llm, options)

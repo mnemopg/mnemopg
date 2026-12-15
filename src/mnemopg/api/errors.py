@@ -12,6 +12,9 @@ from mnemopg.documents import (
     InvalidFilename,
     UnsupportedFileType,
 )
+from mnemopg.embeddings import EmbeddingError, EmbeddingUnavailableError
+from mnemopg.generation import GenerationError, InvalidQuestionError, LLMUnavailableError
+from mnemopg.qa import ProviderNotConfigured, QAError
 from mnemopg.storage import StorageError, StorageUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -24,6 +27,12 @@ STATUS_BY_ERROR: dict[type[Exception], int] = {
     DocumentNotFound: 404,
     CollectionAlreadyExists: 409,
     StorageUnavailableError: 503,
+    InvalidQuestionError: 422,
+    ProviderNotConfigured: 503,
+    LLMUnavailableError: 503,
+    EmbeddingUnavailableError: 503,
+    GenerationError: 502,
+    EmbeddingError: 502,
     # Остальные ошибки storage (в том числе ObjectNotFoundError) не в таблице:
     # для клиента это 500, для нас нарушение целостности или конфигурации.
 }
@@ -55,6 +64,11 @@ async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse
         request.url.path,
         exc_info=exc,
     )
+    if isinstance(exc, ProviderNotConfigured):
+        # Это не сбой, а настройка: админу полезно увидеть причину в ответе.
+        return _response(503, "provider_not_configured", "Провайдер модели не настроен")
+    if status == 502:
+        return _response(502, "bad_gateway", "Внешний провайдер модели вернул ошибку")
     if status == 503:
         return _response(503, "service_unavailable", "Сервис временно недоступен")
     return _response(500, "internal_error", "Внутренняя ошибка")
@@ -69,3 +83,6 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DocumentsError, domain_error_handler)
     app.add_exception_handler(StorageError, domain_error_handler)
     app.add_exception_handler(Exception, unexpected_error_handler)
+    app.add_exception_handler(GenerationError, domain_error_handler)
+    app.add_exception_handler(EmbeddingError, domain_error_handler)
+    app.add_exception_handler(QAError, domain_error_handler)
