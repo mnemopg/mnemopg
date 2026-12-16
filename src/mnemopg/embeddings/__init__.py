@@ -9,6 +9,11 @@ from mnemopg.embeddings.errors import (
     EmbeddingUnavailableError,
     InvalidEmbeddingError,
 )
+from mnemopg.embeddings.factory import (
+    build_embedding_provider,
+    build_local_embedding_provider,
+)
+from mnemopg.embeddings.openai_compat import OpenAICompatibleEmbeddingProvider
 from mnemopg.embeddings.provider import EmbeddingModelSpec, EmbeddingProvider
 from mnemopg.embeddings.qwen import QwenEmbeddingProvider
 from mnemopg.embeddings.service import embed_chunking_run
@@ -22,6 +27,9 @@ __all__ = [
     "EmbeddingRequestError",
     "EmbeddingUnavailableError",
     "InvalidEmbeddingError",
+    "OpenAICompatibleEmbeddingProvider",
     "QwenEmbeddingProvider",
+    "build_embedding_provider",
+    "build_local_embedding_provider",
     "embed_chunking_run",
 ]

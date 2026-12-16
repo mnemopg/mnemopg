@@ -16,6 +16,7 @@ from mnemopg.embeddings import (
     InvalidEmbeddingError,
     QwenEmbeddingProvider,
     embed_chunking_run,
+    openai_compat,
 )
 
 BASE_URL = "https://qwen.example/compatible-mode/v1"
@@ -49,11 +50,13 @@ def test_stores_missing_embeddings_in_batches() -> None:
     session.execute.return_value = iter((uuid4(), text) for text in ("first", "second", "third"))
     provider = Mock(spec=EmbeddingProvider)
     provider.model = EmbeddingModelSpec("fake", "test", "1", 2)
-    provider.embed.side_effect = [[[1.0, 0.0], [0.0, 1.0]], [[0.5, 0.5]]]
+    provider.embed_documents.side_effect = [[[1.0, 0.0], [0.0, 1.0]], [[0.5, 0.5]]]
 
     assert embed_chunking_run(session, uuid4(), provider, batch_size=2) is model
 
-    assert provider.embed.call_args_list == [call(["first", "second"]), call(["third"])]
+    expected = [call(["first", "second"]), call(["third"])]
+    assert provider.embed_documents.call_args_list == expected
+    provider.embed_queries.assert_not_called()
     registration = session.scalar.call_args.args[0]
     assert registration.compile().params["dimension"] == 2
     missing, first_batch, last_batch = [item.args[0] for item in session.execute.call_args_list]
@@ -73,7 +76,7 @@ def test_existing_embeddings_skip_provider_and_writes() -> None:
 
     assert embed_chunking_run(session, uuid4(), provider) is model
 
-    provider.embed.assert_not_called()
+    provider.embed_documents.assert_not_called()
     session.execute.assert_called_once()
 
 
@@ -91,7 +94,7 @@ def test_rejects_invalid_vectors(vectors, message) -> None:
     session.execute.return_value = [(uuid4(), "text")]
     provider = Mock(spec=EmbeddingProvider)
     provider.model = EmbeddingModelSpec("fake", "test", "1", 2)
-    provider.embed.return_value = vectors
+    provider.embed_documents.return_value = vectors
 
     with pytest.raises(InvalidEmbeddingError, match=message) as error:
         embed_chunking_run(session, uuid4(), provider)
@@ -109,7 +112,7 @@ def test_missing_chunking_run_is_reported() -> None:
     with pytest.raises(ChunkingRunNotFoundError):
         embed_chunking_run(session, uuid4(), provider)
 
-    provider.embed.assert_not_called()
+    provider.embed_documents.assert_not_called()
 
 
 def test_changed_model_dimension_requires_a_new_version() -> None:
@@ -121,7 +124,7 @@ def test_changed_model_dimension_requires_a_new_version() -> None:
     with pytest.raises(EmbeddingConfigError, match="new version"):
         embed_chunking_run(session, uuid4(), provider)
 
-    provider.embed.assert_not_called()
+    provider.embed_documents.assert_not_called()
 
 
 def test_non_positive_batch_size_is_a_config_error() -> None:
@@ -162,11 +165,12 @@ def test_qwen_retries_and_orders_response_by_index(monkeypatch) -> None:
         ),
     ]
     connect = Mock(return_value=connection)
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", connect)
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", connect)
     delay = Mock()
     provider = make_provider(dimension=2, timeout_seconds=5, sleep_func=delay)
 
-    assert provider.embed(["first", "second"]) == [[1.0, 0.0], [0.0, 1.0]]
+    vectors = provider.embed_queries(["first", "second"])
+    assert vectors == [[1.0, 0.0], [0.0, 1.0]]
 
     assert connect.call_args_list == [call("qwen.example", port=None, timeout=5)] * 2
     assert connection.close.call_count == 2
@@ -188,11 +192,11 @@ def test_qwen_bounds_retries_and_hides_the_key(monkeypatch, status, error, attem
     connection = Mock()
     connection.getresponse.return_value.status = status
     connect = Mock(return_value=connection)
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", connect)
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", connect)
     provider = make_provider(max_attempts=2)
 
     with pytest.raises(error, match=str(status)) as raised:
-        provider.embed(["text"])
+        provider.embed_documents(["text"])
 
     assert connect.call_count == attempts
     assert raised.value.retryable is retryable
@@ -202,11 +206,11 @@ def test_qwen_bounds_retries_and_hides_the_key(monkeypatch, status, error, attem
 def test_qwen_connection_failure_is_unavailable(monkeypatch) -> None:
     connection = Mock()
     connection.request.side_effect = OSError("connection reset")
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", Mock(return_value=connection))
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", Mock(return_value=connection))
     provider = make_provider(max_attempts=2)
 
     with pytest.raises(EmbeddingUnavailableError):
-        provider.embed(["text"])
+        provider.embed_documents(["text"])
 
     assert connection.close.call_count == 2
 
@@ -214,11 +218,11 @@ def test_qwen_connection_failure_is_unavailable(monkeypatch) -> None:
 def test_qwen_malformed_response_is_a_request_error(monkeypatch) -> None:
     connection = Mock()
     connection.getresponse.return_value = make_response(200, {"data": [{"index": 5, "embedding": [1.0]}]})
-    monkeypatch.setattr("mnemopg.embeddings.qwen.HTTPSConnection", Mock(return_value=connection))
+    monkeypatch.setattr(openai_compat, "HTTPSConnection", Mock(return_value=connection))
     provider = make_provider()
 
     with pytest.raises(EmbeddingRequestError, match="Malformed"):
-        provider.embed(["text"])
+        provider.embed_documents(["text"])
 
 
 def test_qwen_splits_large_batches_in_input_order(monkeypatch):
@@ -226,7 +230,8 @@ def test_qwen_splits_large_batches_in_input_order(monkeypatch):
     batches = Mock(side_effect=lambda texts: [[float(text)] for text in texts])
     monkeypatch.setattr(provider, "_embed_batch", batches)
 
-    assert provider.embed([]) == []
+    assert provider.embed_documents([]) == []
     batches.assert_not_called()
-    assert provider.embed([str(i) for i in range(23)]) == [[float(i)] for i in range(23)]
+    vectors = provider.embed_documents([str(i) for i in range(23)])
+    assert vectors == [[float(i)] for i in range(23)]
     assert [len(args.args[0]) for args in batches.call_args_list] == [10, 10, 3]

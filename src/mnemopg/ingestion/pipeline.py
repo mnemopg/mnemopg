@@ -60,7 +60,8 @@ def ingest_document_version(
     version_id = _version_id(task)
     if provider is None:
         # Ошибка настройки, а не сбой сети: повтор без перезапуска Worker не поможет.
-        raise PermanentError("embedding provider is not configured (set MNEMO_QWEN_EMBEDDINGS__*)")
+        settings_hint = "set MNEMO_EMBEDDINGS_BACKEND and MNEMO_<BACKEND>_EMBEDDINGS__*"
+        raise PermanentError(f"embedding provider is not configured ({settings_hint})")
 
     with session_scope() as session:
         version = session.get(DocumentVersion, version_id)

@@ -1,8 +1,7 @@
 # embeddings/errors.py
 """Exceptions of the embeddings module.
 
-The module knows nothing about jobs. Whoever runs it (Worker, ingestion) decides
-what to do with an error by looking at ``retryable``.
+Callers decide how to handle an error by looking at ``retryable``.
 Messages must never contain secrets (API keys, full request bodies).
 """
 

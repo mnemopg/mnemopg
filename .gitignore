@@ -8,6 +8,8 @@ wheels/
 
 # Virtual environments
 .env*
+!/.env.example
+!/.env.api.example
 .venv
 
 # Local worktrees and test artifacts
@@ -16,3 +18,5 @@ wheels/
 scripts/s3_smoke.py
 compose.override.yml
 /.worktrees/
+AGENTS.md
+docs/PROJECT_CONTEXT.md

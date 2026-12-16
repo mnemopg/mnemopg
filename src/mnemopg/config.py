@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -87,6 +87,33 @@ class QwenEmbeddingSettings(BaseModel):
         return url
 
 
+class LocalEmbeddingSettings(BaseModel):
+    """OpenAI-compatible embeddings server (Ollama, vLLM, TEI) in our network."""
+
+    model_config = ConfigDict(frozen=True)
+
+    base_url: HttpUrl
+    model_name: str
+    # No default: it must equal the real output size of the chosen model.
+    dimension: Annotated[int, Field(gt=0)]
+    api_key: SecretStr | None = None
+    version: Annotated[str, Field(min_length=1, max_length=50)] = "1"
+    batch_size: Annotated[int, Field(ge=1, le=256)] = 16
+    # Not every server accepts "dimensions"; the model then returns its native size.
+    send_dimensions: bool = False
+    query_instruction: str | None = None
+    # Generous default: CPU inference is slow.
+    timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 60.0
+    max_attempts: Annotated[int, Field(ge=1, le=5)] = 3
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, url: HttpUrl) -> HttpUrl:
+        if url.username or url.password or url.query or url.fragment:
+            raise ValueError("Base URL must have no credentials, query, or fragment")
+        return url
+
+
 class DocumentsSettings(BaseModel):
     model_config = ConfigDict(frozen=True)
     max_upload_bytes: int = 50 * 1024 * 1024
@@ -108,6 +135,8 @@ class MnemopgSettings(BaseSettings):
     storage: FSSettings
     log_level: str
     worker: WorkerSettings = WorkerSettings()
+    embeddings_backend: Literal["qwen", "local"] = "qwen"
+    local_embeddings: LocalEmbeddingSettings | None = None
     qwen_embeddings: QwenEmbeddingSettings | None = None
     document: DocumentsSettings = DocumentsSettings()
 

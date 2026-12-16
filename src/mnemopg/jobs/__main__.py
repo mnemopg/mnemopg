@@ -6,9 +6,9 @@ from datetime import timedelta
 from functools import partial
 from uuid import uuid4
 
-from mnemopg.config import MnemopgSettings, get_settings  # подстройте под ваш config.py
+from mnemopg.config import get_settings
 from mnemopg.db.db_helper import get_db_helper
-from mnemopg.embeddings import EmbeddingProvider, QwenEmbeddingProvider
+from mnemopg.embeddings import build_embedding_provider
 from mnemopg.ingestion import ingest_document_version
 from mnemopg.jobs import Worker
 from mnemopg.jobs.handlers import build_registry
@@ -17,22 +17,6 @@ from mnemopg.setup_logging import setup_logging
 from mnemopg.storage.s3_helper import storage_factory
 
 logger = logging.getLogger(__name__)
-
-
-def build_embedding_provider(settings: MnemopgSettings) -> EmbeddingProvider | None:
-    """Модуль embeddings не знает о config: настройки превращаем в аргументы здесь."""
-    cfg = settings.qwen_embeddings
-    if cfg is None:
-        return None
-    return QwenEmbeddingProvider(
-        base_url=str(cfg.base_url),
-        api_key=cfg.api_key.get_secret_value(),
-        model_name=cfg.model_name,
-        version=cfg.version,
-        dimension=cfg.dimension,
-        timeout_seconds=cfg.timeout_seconds,
-        max_attempts=cfg.max_attempts,
-    )
 
 
 def main() -> None:
@@ -50,8 +34,16 @@ def main() -> None:
     storage = storage_factory(settings)
     provider = build_embedding_provider(settings)
     if provider is None:
-        logger.warning("MNEMO_QWEN_EMBEDDINGS__* is not set: ingestion jobs will fail")
-    ingest = partial(ingest_document_version, session_scope=db.session_scope, storage=storage, provider=provider)
+        logger.warning(
+            "MNEMO_%s_EMBEDDINGS__* is not set: ingestion jobs will fail",
+            settings.embeddings_backend.upper(),
+        )
+    ingest = partial(
+        ingest_document_version,
+        session_scope=db.session_scope,
+        storage=storage,
+        provider=provider,
+    )
 
     worker = Worker(
         queue=PgQueue(session_scope=db.session_scope),
