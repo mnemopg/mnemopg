@@ -19,8 +19,9 @@ from mnemopg.embeddings import (
     EmbeddingUnavailableError,
     OpenAICompatibleEmbeddingProvider,
     QwenEmbeddingProvider,
+    build_embedding_provider,
+    build_local_embedding_provider,
 )
-from mnemopg.jobs.__main__ import build_embedding_provider
 
 MODEL = {"model_name": "example-model", "dimension": 1}
 SECRET = "example-test-token"
@@ -187,3 +188,13 @@ def test_build_provider_from_settings(tmp_path, monkeypatch):
     local = build_embedding_provider(settings)
     assert type(local) is OpenAICompatibleEmbeddingProvider
     assert local.model == EmbeddingModelSpec(provider="local", version="1", **MODEL)
+
+
+def test_local_factory_needs_only_local_settings() -> None:
+    settings = LocalEmbeddingSettings(
+        base_url="http://localhost:11434/v1",
+        version="2",
+        **MODEL,
+    )
+    provider = build_local_embedding_provider(settings)
+    assert provider.model == EmbeddingModelSpec(provider="local", version="2", **MODEL)

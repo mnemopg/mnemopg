@@ -2,19 +2,21 @@
 
 import argparse
 import json
+from datetime import UTC, datetime
 from math import hypot
 from operator import itemgetter
 from pathlib import Path
 from time import perf_counter
 
 from mnemopg.chunking import ChunkDraft, FixedSizeStrategy, build_chunks
-from mnemopg.config import LocalEmbeddingSettings, MnemopgSettings
-from mnemopg.jobs.__main__ import build_embedding_provider
+from mnemopg.config import LocalEmbeddingSettings
+from mnemopg.embeddings import build_local_embedding_provider
 from mnemopg.parsing import parse_pdf
 
 MODELS = ("qwen3-embedding:0.6b", "bge-m3:567m")
 QWEN_TASK = "Given a question, retrieve technical documentation that answers it."
 STRATEGY = FixedSizeStrategy(chunk_size=1000, chunk_overlap=200)
+RESULTS_DIR = Path(__file__).resolve().parents[2] / "docs/experiments/results"
 
 
 def load_chunks(dataset: Path) -> list[tuple[str, ChunkDraft]]:
@@ -47,13 +49,7 @@ def evaluate(
 ) -> dict:
     """Return per-question ranks and aggregate retrieval scores."""
     local = LocalEmbeddingSettings(base_url=base_url, model_name=model, dimension=1024)
-    settings = MnemopgSettings.model_construct(
-        embeddings_backend="local",
-        local_embeddings=local,
-    )
-    provider = build_embedding_provider(settings)
-    if provider is None:
-        raise RuntimeError("The evaluation requires a local embedding provider")
+    provider = build_local_embedding_provider(local)
 
     texts = [chunk.text for _, chunk in chunks]
     queries = [item["question"] for item in questions]
@@ -111,7 +107,10 @@ def main() -> None:
     )
     parser.add_argument("--model", choices=MODELS)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--output", type=Path, help="New JSON report file")
     args = parser.parse_args()
+    if args.prepare_only and args.output:
+        parser.error("--output requires a scored run without --prepare-only")
     if args.split == "holdout" and not args.model:
         parser.error("Pass the candidate selected on validation as --model for holdout")
 
@@ -135,7 +134,14 @@ def main() -> None:
         models = (args.model,) if args.model else MODELS
         url = args.base_url
         report["results"] = [evaluate(m, url, chunks, questions) for m in models]
-    print(json.dumps(report, indent=2))
+    payload = json.dumps(report, indent=2)
+    if not args.prepare_only:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        output = args.output or RESULTS_DIR / f"ollama-{args.split}-{stamp}.json"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("x", encoding="utf-8") as file:
+            file.write(payload + "\n")
+    print(payload)
 
 
 if __name__ == "__main__":
