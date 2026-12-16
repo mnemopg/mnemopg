@@ -1,5 +1,31 @@
 # MnemoPG
 
+## Запуск через Docker Compose
+
+Создайте `.env` из `.env.example` и `.env.api` из `.env.api.example`,
+если этих файлов ещё нет. Замените примеры пароля PostgreSQL и ключей RustFS
+в обоих файлах. Учётные данные должны совпадать. Имена хостов `db` и `rustfs`
+рассчитаны на запуск внутри Compose.
+
+Для обработки PDF выберите `MNEMO_EMBEDDINGS_BACKEND` в `.env.api` и заполните
+соответствующую группу настроек. Без неё Worker запускается, но задания
+обработки PDF завершаются с `PermanentError`.
+
+```sh
+docker compose config -q
+docker compose up --build -d
+```
+
+## Локальные эмбеддинги
+
+Для `local` укажите доступный из Worker сервер с OpenAI-совместимым API.
+Ollama запускается отдельно. Замените адрес в примере на адрес своего сервера.
+
+`embed_documents()` принимает исходные чанки. В `embed_queries()` передавайте
+исходные вопросы. Для Qwen3 можно включить инструкцию из `.env.api.example`.
+Без неё запросы передаются без изменений. Подробнее в
+[решении о подготовке запросов](docs/architecture/decisions/ADR_embedding_queries.md).
+
 ## Эмбеддинги Qwen
 
 Провайдер использует Qwen `text-embedding-v4` через совместимый API Alibaba Cloud Model Studio. По умолчанию он возвращает векторы размерности 1024 и отправляет не более 10 текстов за запрос.

@@ -25,6 +25,7 @@ def build_local_embedding_provider(
         max_attempts=settings.max_attempts,
         max_inputs_per_request=settings.batch_size,
         send_dimensions=settings.send_dimensions,
+        query_instruction=settings.query_instruction,
     )
 
 

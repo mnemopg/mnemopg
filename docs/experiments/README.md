@@ -20,6 +20,11 @@ PostgreSQL и RustFS для
 и тот же текст документов. Ранжирование использует косинусное сходство.
 [Карточка Qwen3](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
 
+Скрипт сохранён как пример исходной методики. Он сам форматирует запросы
+Qwen3 и вызывает `embed()` с готовыми строками. В новом коде передавайте
+исходные вопросы в `embed_queries()` и задавайте `query_instruction` при
+создании провайдера. См. [ADR](../architecture/decisions/ADR_embedding_queries.md).
+
 Перед запуском укажите в `--dataset` путь к каталогу с PDF в `corpus/`
 и разметкой в `validation.jsonl` и `holdout.jsonl`. Скрипт читает только
 выбранную выборку. Каждая строка JSONL содержит `id`, `question` и список

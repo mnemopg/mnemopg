@@ -88,7 +88,7 @@ def test_batches_and_request_shape(
     url, requests, _ = endpoint
     client = provider(url, api_key=key, send_dimensions=send_dimensions)
     assert client.model == EmbeddingModelSpec(provider="local", version="2", **MODEL)
-    assert client.embed(["1", "2", "3"]) == [[1], [2], [3]]
+    assert client.embed_queries(["1", "2", "3"]) == [[1], [2], [3]]
     first_body = {"model": MODEL["model_name"], "input": ["1", "2"]} | dimensions
     second_body = {"model": MODEL["model_name"], "input": ["3"]} | dimensions
     assert requests == [
@@ -101,7 +101,7 @@ def test_retries_transient_statuses(endpoint):
     url, requests, responses = endpoint
     responses.extend([(503, b""), (429, b"")])
     sleeper = Mock()
-    assert provider(url, sleep_func=sleeper).embed(["1"]) == [[1]]
+    assert provider(url, sleep_func=sleeper).embed_documents(["1"]) == [[1]]
     assert len(requests) == 3
     assert [call.args for call in sleeper.call_args_list] == [(1.0,), (2.0,)]
 
@@ -113,7 +113,7 @@ def test_does_not_retry_rejected_requests(endpoint, status, caplog, capsys):
     sleeper = Mock()
     client = provider(url, api_key=SECRET, sleep_func=sleeper)
     with pytest.raises(EmbeddingRequestError, match=f"HTTP {status}") as error:
-        client.embed(["1"])
+        client.embed_documents(["1"])
     assert len(requests) == 1
     sleeper.assert_not_called()
     assert SECRET not in repr(client)
@@ -131,7 +131,7 @@ def test_rejects_malformed_response(endpoint, indexes):
         payload = json.dumps({"data": data}).encode()
     responses.append((200, payload))
     with pytest.raises(EmbeddingRequestError, match="Malformed local embeddings"):
-        provider(url).embed(["1", "2"])
+        provider(url).embed_documents(["1", "2"])
 
 
 def test_https_can_be_required():
@@ -144,7 +144,7 @@ def test_unavailable_port():
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}/v1"
         with pytest.raises(EmbeddingUnavailableError, match="connection failed"):
-            provider(url, max_attempts=1).embed(["1"])
+            provider(url, max_attempts=1).embed_queries(["1"])
 
 
 @pytest.mark.parametrize("url", ["ftp://embeddings/v1", "http://user@embeddings/v1"])
@@ -198,3 +198,39 @@ def test_local_factory_needs_only_local_settings() -> None:
     )
     provider = build_local_embedding_provider(settings)
     assert provider.model == EmbeddingModelSpec(provider="local", version="2", **MODEL)
+
+
+def test_local_instruction_applies_only_to_raw_queries(endpoint: tuple) -> None:
+    url, requests, responses = endpoint
+    settings = LocalEmbeddingSettings(
+        base_url=url,
+        batch_size=1,
+        query_instruction="Find docs.",
+        **MODEL,
+    )
+    client = build_local_embedding_provider(settings)
+    assert client.embed_documents(["1", "2"]) == [[1], [2]]
+    assert client.embed_queries([]) == []
+    for i in (3, 4, 5):
+        data = [{"index": 0, "embedding": [i]}]
+        responses.append((200, json.dumps({"data": data}).encode()))
+    assert client.embed_queries(["a", "b"]) == [[3], [4]]
+    prepared = "Instruct: Find docs.\nQuery:c"
+    assert client.embed([prepared]) == [[5]]
+    assert [body["input"] for _, _, body in requests] == [
+        ["1"],
+        ["2"],
+        ["Instruct: Find docs.\nQuery:a"],
+        ["Instruct: Find docs.\nQuery:b"],
+        [prepared],
+    ]
+
+
+def test_query_instruction_is_not_repeated_on_retry(endpoint: tuple) -> None:
+    url, requests, responses = endpoint
+    responses.append((503, b""))
+    responses.append((200, b'{"data":[{"index":0,"embedding":[1]}]}'))
+    client = provider(url, query_instruction="Find docs.", sleep_func=Mock())
+    assert client.embed_queries(["a"]) == [[1]]
+    inputs = [body["input"] for _, _, body in requests]
+    assert inputs == [["Instruct: Find docs.\nQuery:a"]] * 2

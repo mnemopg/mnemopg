@@ -8,6 +8,8 @@ wheels/
 
 # Virtual environments
 .env*
+!/.env.example
+!/.env.api.example
 .venv
 
 # Local worktrees and test artifacts

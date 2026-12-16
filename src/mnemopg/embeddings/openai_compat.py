@@ -11,6 +11,7 @@ from mnemopg.embeddings.errors import (
     EmbeddingRequestError,
     EmbeddingUnavailableError,
 )
+from mnemopg.embeddings.preparation import prepare_queries
 from mnemopg.embeddings.provider import EmbeddingModelSpec
 
 _TRANSIENT_STATUSES = frozenset({408, 429})
@@ -35,6 +36,7 @@ class OpenAICompatibleEmbeddingProvider:
         timeout_seconds: float,
         max_attempts: int,
         max_inputs_per_request: int,
+        query_instruction: str | None = None,
         send_dimensions: bool = True,
         require_https: bool = False,
         backoff_seconds: float = 1.0,
@@ -55,6 +57,7 @@ class OpenAICompatibleEmbeddingProvider:
         self._timeout = timeout_seconds
         self._max_attempts = max_attempts
         self._max_inputs = max_inputs_per_request
+        self._query_instruction = query_instruction
         self._send_dimensions = send_dimensions
         self._backoff = backoff_seconds
         self._sleep = sleep_func
@@ -66,7 +69,16 @@ class OpenAICompatibleEmbeddingProvider:
             dimension=dimension,
         )
 
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """Embed document chunks without a search instruction."""
+        return self.embed(texts)
+
+    def embed_queries(self, queries: Sequence[str]) -> list[list[float]]:
+        """Prepare raw search queries once before batching and retries."""
+        return self.embed(prepare_queries(queries, self._query_instruction))
+
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Embed preformatted input for the original Ollama comparison script."""
         vectors: list[list[float]] = []
         for batch in batched(texts, self._max_inputs):
             vectors.extend(self._embed_batch(batch))

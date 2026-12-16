@@ -101,6 +101,7 @@ class LocalEmbeddingSettings(BaseModel):
     batch_size: Annotated[int, Field(ge=1, le=256)] = 16
     # Not every server accepts "dimensions"; the model then returns its native size.
     send_dimensions: bool = False
+    query_instruction: str | None = None
     # Generous default: CPU inference is slow.
     timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 60.0
     max_attempts: Annotated[int, Field(ge=1, le=5)] = 3

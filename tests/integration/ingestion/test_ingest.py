@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -58,7 +59,10 @@ class FakeProvider:
     def __init__(self) -> None:
         self.requests = 0
 
-    def embed(self, texts):
+    def embed_queries(self, queries: Sequence[str]) -> list[list[float]]:
+        raise AssertionError("Ingestion must only embed documents")
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         self.requests += 1
         return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
 

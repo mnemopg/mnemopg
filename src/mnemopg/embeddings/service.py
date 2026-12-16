@@ -72,7 +72,7 @@ def embed_chunking_run(
         )
         missing_chunks = session.execute(select(Chunk.id, Chunk.text).where(Chunk.chunking_run_id == chunking_run_id, ~already_embedded).order_by(Chunk.ordinal))
         for batch in batched(missing_chunks, batch_size):
-            vectors = provider.embed([text for _, text in batch])
+            vectors = provider.embed_documents([text for _, text in batch])
             if len(vectors) != len(batch):
                 raise InvalidEmbeddingError("Embedding provider returned the wrong vector count")
             rows = []

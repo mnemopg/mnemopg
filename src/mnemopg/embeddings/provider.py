@@ -20,6 +20,10 @@ class EmbeddingProvider(Protocol):
     @property
     def model(self) -> EmbeddingModelSpec: ...
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Return one vector per text, in input order."""
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return document vectors in input order without query instructions."""
+        ...
+
+    def embed_queries(self, queries: Sequence[str]) -> list[list[float]]:
+        """Embed raw search queries in order using the configured instruction."""
         ...
