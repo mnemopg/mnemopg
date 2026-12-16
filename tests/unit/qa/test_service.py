@@ -13,7 +13,7 @@ from mnemopg.retrieval import InvalidQueryError, RetrievalHit, SimilarityMetric
 class FakeLLM:
     model = LLMModelSpec("fake", "fake-chat")
 
-    def __init__(self, text: str = "Пять характеристик [1].") -> None:
+    def __init__(self, text: str = "Пять характеристик [S1].") -> None:
         self.text = text
         self.calls = 0
         self.db_open_during_call = None  # заполнится при вызове
@@ -59,14 +59,17 @@ def make_hit(score: float = 0.8, text: str = "Cloud has five characteristics.") 
 
 @pytest.fixture
 def search(monkeypatch):
-    """Подменяет retrieve_chunks; в .hits кладём, что «найдётся», в .calls видно, как вызвали."""
+    """Задаёт результаты поиска и записывает параметры вызовов."""
     fake = SimpleNamespace(hits=[make_hit()], calls=[])
 
-    def retrieve_chunks(session, query, collection_id, provider, **kwargs):
+    def retrieve_chunks_scoped(session, query, collection_id, provider, **kwargs):
         fake.calls.append({"query": query, "collection_id": collection_id, "provider": provider, **kwargs})
         return fake.hits
 
-    monkeypatch.setattr("mnemopg.qa.service.retrieve_chunks", retrieve_chunks)
+    monkeypatch.setattr(
+        "mnemopg.qa.service.retrieve_chunks_scoped",
+        retrieve_chunks_scoped,
+    )
     return fake
 
 
@@ -134,9 +137,9 @@ def test_fragment_exactly_at_the_threshold_is_kept(search) -> None:
 def test_only_strong_fragments_reach_the_model(search) -> None:
     search.hits = [make_hit(score=0.9, text="Strong"), make_hit(score=0.2, text="Weak")]
 
-    result = ask(FakeDB(), llm=FakeLLM("Ответ [1] [2]."), min_score=0.5)
+    result = ask(FakeDB(), llm=FakeLLM("Ответ [S1] [S2]."), min_score=0.5)
 
-    # [2] would be the weak fragment: it was never shown, so it cannot be cited.
+    # [S2] would be the weak fragment: it was never shown, so it cannot be cited.
     assert [s.quote for s in result.sources] == ["Strong"]
 
 
@@ -208,7 +211,7 @@ def test_transaction_is_closed_when_the_search_fails(monkeypatch) -> None:
     def failing_search(*args, **kwargs):
         raise InvalidQueryError("bad query")
 
-    monkeypatch.setattr("mnemopg.qa.service.retrieve_chunks", failing_search)
+    monkeypatch.setattr("mnemopg.qa.service.retrieve_chunks_scoped", failing_search)
 
     with pytest.raises(InvalidQueryError):
         ask(db)

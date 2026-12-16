@@ -10,7 +10,6 @@ from mnemopg.generation.answer import (
     INSUFFICIENT_ANSWER,
     make_quote,
     parse_answer,
-    strip_reasoning,
 )
 from mnemopg.generation.context import build_context
 from mnemopg.generation.errors import InvalidQuestionError, LLMResponseError
@@ -54,22 +53,23 @@ def generate_answer(
         temperature=options.temperature,
         max_tokens=options.max_tokens,
     )
-    if not strip_reasoning(completion.text):
-        raise LLMResponseError("LLM returned an empty answer")
-
     parsed = parse_answer(completion.text, len(context.chunks))
+    if not parsed.text:
+        raise LLMResponseError("LLM returned an empty answer")
+    truncated = completion.finish_reason == "length"
     logger.info(
-        "generation: model=%s fragments=%d sufficient=%s cited=%d prompt_tokens=%s completion_tokens=%s finish=%s",
+        "gen model=%s chunks=%d ok=%s cited=%d invalid=%d in=%s out=%s truncated=%s",
         spec.model_name,
         len(context.chunks),
         parsed.sufficient,
         len(parsed.cited),
+        parsed.invalid_citations,
         completion.prompt_tokens,
         completion.completion_tokens,
-        completion.finish_reason,
+        truncated,
     )
     if not parsed.sufficient:
-        return _insufficient(spec.provider, spec.model_name)
+        return _insufficient(spec.provider, spec.model_name, truncated=truncated)
 
     numbers = parsed.cited or tuple(range(1, len(context.chunks) + 1))
     sources = tuple(_source(number, context.chunks[number - 1], options.max_quote_chars) for number in numbers)
@@ -81,6 +81,7 @@ def generate_answer(
         provider=spec.provider,
         model_name=spec.model_name,
         prompt_version=PROMPT_VERSION,
+        truncated=truncated,
     )
 
 
@@ -100,7 +101,12 @@ def _source(number: int, chunk: SourceChunk, max_quote_chars: int) -> AnswerSour
     )
 
 
-def _insufficient(provider_name: str, model_name: str) -> GeneratedAnswer:
+def _insufficient(
+    provider_name: str,
+    model_name: str,
+    *,
+    truncated: bool = False,
+) -> GeneratedAnswer:
     return GeneratedAnswer(
         answer=INSUFFICIENT_ANSWER,
         sufficient=False,
@@ -109,4 +115,5 @@ def _insufficient(provider_name: str, model_name: str) -> GeneratedAnswer:
         provider=provider_name,
         model_name=model_name,
         prompt_version=PROMPT_VERSION,
+        truncated=truncated,
     )

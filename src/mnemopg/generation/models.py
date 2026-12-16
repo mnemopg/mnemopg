@@ -26,7 +26,7 @@ class SourceChunk:
 
 @dataclass(frozen=True, slots=True)
 class AnswerSource:
-    """A source of the answer. ``number`` is the [n] used in the answer text."""
+    """A source of the answer. ``number`` is the [Sn] used in the answer text."""
 
     number: int
     chunk_id: UUID
@@ -52,12 +52,13 @@ class GenerationOptions:
 @dataclass(frozen=True, slots=True)
 class GeneratedAnswer:
     answer: str
-    # False: the context does not contain the answer (no invention).
+    # False when there was no usable context or the model declined to answer.
     sufficient: bool
-    # False: the model gave no valid [n] references, so ``sources`` lists the
+    # False: the model gave no valid [Sn] references, so ``sources`` lists the
     # whole context it was shown instead of the confirmed ones.
     cited: bool
     sources: tuple[AnswerSource, ...]
     provider: str
     model_name: str
     prompt_version: str
+    truncated: bool = False

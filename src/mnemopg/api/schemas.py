@@ -5,6 +5,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
+class ErrorResponse(BaseModel):
+    code: str
+    message: str
+
+
 class CollectionCreate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     description: str | None = None
@@ -50,6 +55,7 @@ class AskResponse(BaseModel):
     answer: str
     sufficient: bool
     cited: bool
+    truncated: bool
     sources: list[SourceResponse]
     provider: str
     model_name: str

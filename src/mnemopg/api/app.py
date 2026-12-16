@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from mnemopg.api.errors import register_error_handlers
+from mnemopg.api.schemas import ErrorResponse
 from mnemopg.config import get_settings
 from mnemopg.db.db_helper import get_db_helper
 from mnemopg.jobs.pg_queue import PgQueue
@@ -35,7 +36,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         db_helper.dispose()
 
 
-app = FastAPI(version="0.1.0", title="mnemopg", lifespan=lifespan)
+app = FastAPI(
+    version="0.1.0",
+    title="mnemopg",
+    lifespan=lifespan,
+    responses={422: {"model": ErrorResponse}},
+)
 register_error_handlers(app=app)
 
 app.include_router(health_router)

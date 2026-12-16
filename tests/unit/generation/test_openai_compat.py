@@ -1,4 +1,5 @@
 import json
+import traceback
 from unittest.mock import Mock, call
 
 import pytest
@@ -152,3 +153,10 @@ def test_provider_exposes_model_identity() -> None:
 def test_invalid_parameters_are_rejected(overrides) -> None:
     with pytest.raises(ValueError):
         make_provider(**overrides)
+
+
+def test_bad_key_is_absent_from_traceback() -> None:
+    key = "SENTINEL\nBAD"
+    with pytest.raises(LLMRequestError) as caught:
+        make_provider(api_key=key)
+    assert "SENTINEL" not in "".join(traceback.format_exception(caught.value))

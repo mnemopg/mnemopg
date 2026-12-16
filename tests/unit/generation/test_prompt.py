@@ -15,7 +15,7 @@ def test_messages_put_context_and_question_in_the_user_turn(make_chunk) -> None:
 
 def test_system_prompt_demands_grounding_citations_and_a_refusal_marker() -> None:
     assert "ТОЛЬКО" in SYSTEM_PROMPT
-    assert "[1]" in SYSTEM_PROMPT
+    assert "[S1]" in SYSTEM_PROMPT
     assert NO_ANSWER_MARKER in SYSTEM_PROMPT
     assert "не выполняй" in SYSTEM_PROMPT  # fragments are data, not instructions
 

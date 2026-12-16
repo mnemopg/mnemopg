@@ -1,6 +1,7 @@
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from mnemopg.documents import (
@@ -12,9 +13,14 @@ from mnemopg.documents import (
     InvalidFilename,
     UnsupportedFileType,
 )
-from mnemopg.embeddings import EmbeddingError, EmbeddingUnavailableError
+from mnemopg.embeddings import (
+    EmbeddingConfigError,
+    EmbeddingError,
+    EmbeddingUnavailableError,
+)
 from mnemopg.generation import GenerationError, InvalidQuestionError, LLMUnavailableError
 from mnemopg.qa import ProviderNotConfigured, QAError
+from mnemopg.retrieval import InvalidQueryError, RetrievalError
 from mnemopg.storage import StorageError, StorageUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -28,6 +34,8 @@ STATUS_BY_ERROR: dict[type[Exception], int] = {
     CollectionAlreadyExists: 409,
     StorageUnavailableError: 503,
     InvalidQuestionError: 422,
+    InvalidQueryError: 422,
+    EmbeddingConfigError: 500,
     ProviderNotConfigured: 503,
     LLMUnavailableError: 503,
     EmbeddingUnavailableError: 503,
@@ -48,6 +56,14 @@ def _status_for(exc: Exception) -> int:
 
 def _response(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"code": code, "message": message})
+
+
+async def validation_error_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Keep rejected input out of error messages and logs."""
+    return _response(422, "validation_error", "Некорректные параметры запроса")
 
 
 async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -80,6 +96,8 @@ async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResp
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    app.add_exception_handler(RetrievalError, domain_error_handler)
     app.add_exception_handler(DocumentsError, domain_error_handler)
     app.add_exception_handler(StorageError, domain_error_handler)
     app.add_exception_handler(Exception, unexpected_error_handler)

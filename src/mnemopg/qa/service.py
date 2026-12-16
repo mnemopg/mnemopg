@@ -1,7 +1,6 @@
 """Question answering: retrieval + generation for one collection.
 
-The database is used only while searching. The LLM call can take a minute, so
-it runs after the transaction has ended (a connection is not held for it).
+Each database check has its own scope. Neither provider holds a DB connection.
 """
 
 from collections.abc import Callable
@@ -21,7 +20,7 @@ from mnemopg.generation import (
     generate_answer,
 )
 from mnemopg.qa.errors import ProviderNotConfigured
-from mnemopg.retrieval import RetrievalHit, SimilarityMetric, retrieve_chunks
+from mnemopg.retrieval import RetrievalHit, SimilarityMetric, retrieve_chunks_scoped
 
 SessionScope = Callable[[], AbstractContextManager[Session]]
 
@@ -60,6 +59,13 @@ def answer_question(
     with session_scope() as session:
         if session.get(Collection, collection_id) is None:
             raise CollectionNotFound("Коллекция не найдена")
-        hits = retrieve_chunks(session, question, collection_id, embedding_provider, top_k=top_k, metric=SimilarityMetric.COSINE)
+    hits = retrieve_chunks_scoped(
+        session_scope,
+        question,
+        collection_id,
+        embedding_provider,
+        top_k=top_k,
+        metric=SimilarityMetric.COSINE,
+    )
     chunks = [_to_source(hit) for hit in hits if hit.score >= min_score]
     return generate_answer(question, chunks, llm, options)

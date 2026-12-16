@@ -5,11 +5,10 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from mnemopg.composition import build_llm_provider
 from mnemopg.config import MnemopgSettings
 from mnemopg.documents import UploadLimits
 from mnemopg.embeddings import EmbeddingProvider, build_embedding_provider
-from mnemopg.generation import GenerationOptions, LLMProvider
+from mnemopg.generation import GenerationOptions, LLMProvider, build_llm_provider
 from mnemopg.jobs.queue import Queue
 from mnemopg.storage.s3 import S3Storage
 

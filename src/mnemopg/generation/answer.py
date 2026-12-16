@@ -1,4 +1,4 @@
-"""Parse the model's answer: references [n] and the "no answer" marker. Pure functions."""
+"""Parse the model's answer: references [S1] and the "no answer" marker."""
 
 import re
 from dataclasses import dataclass
@@ -13,8 +13,9 @@ _REASONING_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _REASONING_START = re.compile(r"<think>", re.IGNORECASE)
 # The marker is an artificial token, so it means a refusal wherever it appears.
 _NO_ANSWER = re.compile(rf"\b{NO_ANSWER_MARKER}\b")
-# [1], [1, 2]; "[1][2]" is two matches.
-_CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+# Numeric indexing in code (e.g. array[1]) is never a citation.
+_CITATION = re.compile(r"\[S([0-9]+)\]")
+_CITATION_GROUP = re.compile(r"( ?)(?:\[S[0-9]+\])+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +24,7 @@ class ParsedAnswer:
     sufficient: bool
     # Unique valid fragment numbers in order of first mention.
     cited: tuple[int, ...]
+    invalid_citations: int = 0
 
 
 def strip_reasoning(raw: str) -> str:
@@ -39,17 +41,35 @@ def strip_reasoning(raw: str) -> str:
 
 
 def parse_answer(raw: str, source_count: int) -> ParsedAnswer:
-    """Numbers outside 1..source_count are invented by the model and ignored."""
+    """Numbers outside 1..source_count are invented by the model and removed."""
     text = strip_reasoning(raw)
     if _NO_ANSWER.search(text):
         return ParsedAnswer(INSUFFICIENT_ANSWER, False, ())
     cited: list[int] = []
-    for match in _CITATION.finditer(text):
-        for part in match.group(1).split(","):
-            number = int(part)
-            if 1 <= number <= source_count and number not in cited:
+    invalid = 0
+    # Match by string so even extremely long model-generated IDs are safe.
+    valid = {str(n): n for n in range(1, source_count + 1)}
+
+    def clean(match: re.Match[str]) -> str:
+        nonlocal invalid
+        kept = []
+        for marker in _CITATION.finditer(match[0]):
+            number = valid.get(marker[1])
+            if number is None:
+                invalid += 1
+                continue
+            kept.append(marker[0])
+            if number not in cited:
                 cited.append(number)
-    return ParsedAnswer(text, True, tuple(cited))
+        prefix = match[1]
+        if not kept and text[match.end() : match.end() + 1] in " .,!?;:":
+            return ""
+        return prefix + "".join(kept)
+
+    if not _CITATION.sub("", text).strip():
+        return ParsedAnswer("", False, ())
+    text = _CITATION_GROUP.sub(clean, text).strip()
+    return ParsedAnswer(text, True, tuple(cited), invalid)
 
 
 def make_quote(text: str, max_chars: int) -> str:

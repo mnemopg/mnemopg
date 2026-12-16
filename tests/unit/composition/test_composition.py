@@ -2,10 +2,11 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
-from mnemopg.composition import build_llm_provider
+import pytest
+
 from mnemopg.config import LLMSettings, QwenEmbeddingSettings
 from mnemopg.embeddings import build_embedding_provider
-from mnemopg.generation import ChatMessage
+from mnemopg.generation import ChatMessage, LLMUnavailableError, build_llm_provider
 
 GOOD_RESPONSE = {"choices": [{"message": {"content": "ok"}}]}
 
@@ -85,9 +86,7 @@ def test_attempts_come_from_settings(monkeypatch) -> None:
     monkeypatch.setattr("mnemopg.generation.openai_compat.sleep", Mock())
     cfg = LLMSettings(base_url="https://llm.example/v1", model_name="m", max_attempts=3)
 
-    try:
+    with pytest.raises(LLMUnavailableError):
         build_llm_provider(settings(llm=cfg)).complete([ChatMessage("user", "q")], temperature=0.0, max_tokens=5)
-    except Exception:
-        pass
 
     assert connect.call_count == 3

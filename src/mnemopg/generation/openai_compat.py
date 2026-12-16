@@ -48,6 +48,9 @@ class OpenAICompatibleLLMProvider:
         self._host = parts.hostname
         self._port = parts.port
         self._path = parts.path.rstrip("/") + "/chat/completions"
+        # http.client may include malformed header values in its exceptions.
+        if api_key and (not api_key.isascii() or not api_key.isprintable()):
+            raise LLMRequestError("Invalid provider credentials")
         self._api_key = api_key
         self._timeout = timeout_seconds
         self._max_attempts = max_attempts

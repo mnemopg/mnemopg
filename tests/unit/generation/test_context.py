@@ -9,7 +9,7 @@ def test_fragments_are_numbered_in_relevance_order(make_chunk) -> None:
 
     context = build_context([first, second], max_chars=1000)
 
-    assert context.text == "[1] Doc A, стр. 2\nAlpha\n\n[2] Doc B, стр. 4–5\nBeta"
+    assert context.text == "[S1] Doc A, стр. 2\nAlpha\n\n[S2] Doc B, стр. 4–5\nBeta"
     assert context.chunks == (first, second)
 
 
@@ -30,9 +30,10 @@ def test_single_oversized_fragment_is_truncated_not_dropped(make_chunk) -> None:
 
     context = build_context([chunk], max_chars=100)
 
-    assert context.chunks == (chunk,)
+    assert context.chunks[0].chunk_id == chunk.chunk_id
+    assert context.chunks[0].text == context.text.split("\n", 1)[1]
     assert len(context.text) == 100
-    assert context.text.startswith("[1] NIST Cloud, стр. 3\n")
+    assert context.text.startswith("[S1] NIST Cloud, стр. 3\n")
 
 
 def test_empty_fragments_are_skipped_without_gaps_in_numbering(make_chunk) -> None:
@@ -42,13 +43,14 @@ def test_empty_fragments_are_skipped_without_gaps_in_numbering(make_chunk) -> No
     context = build_context([empty, real], max_chars=1000)
 
     assert context.chunks == (real,)
-    assert context.text.startswith("[1] ")
+    assert context.text.startswith("[S1] ")
 
 
 def test_title_whitespace_is_normalised(make_chunk) -> None:
     chunk = make_chunk("Text", title="Line one\n  line two")
 
-    assert build_context([chunk], 1000).text.startswith("[1] Line one line two, стр. 3\n")
+    context = build_context([chunk], 1000)
+    assert context.text.startswith("[S1] Line one line two, стр. 3\n")
 
 
 def test_no_room_even_for_a_header_gives_empty_context(make_chunk) -> None:
@@ -63,3 +65,12 @@ def test_non_positive_limit_is_a_programming_error(make_chunk) -> None:
 @pytest.mark.parametrize(("start", "end", "expected"), [(1, 1, "стр. 1"), (7, 9, "стр. 7–9")])
 def test_format_pages(start, end, expected) -> None:
     assert format_pages(start, end) == expected
+
+
+def test_long_title_leaves_room_for_evidence(make_chunk) -> None:
+    chunk = make_chunk("Visible text", title="A" * 500)
+    context = build_context([chunk, make_chunk("Next")], max_chars=500)
+    assert len(context.text) <= 500
+    assert "Visible text" in context.text
+    assert "Next" in context.text
+    assert context.chunks[0].document_title == chunk.document_title

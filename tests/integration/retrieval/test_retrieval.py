@@ -1,12 +1,18 @@
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from mnemopg.api import dependencies as deps
+from mnemopg.api.app import app
 from mnemopg.chunking import DEFAULT_STRATEGY, FixedSizeStrategy, chunk_parsed_document
+from mnemopg.config import GenerationSettings
 from mnemopg.db import (
     Chunk,
     ChunkingRun,
@@ -18,6 +24,7 @@ from mnemopg.db import (
     ParsedDocument,
 )
 from mnemopg.embeddings import EmbeddingModelSpec
+from mnemopg.generation import LLMCompletion, LLMModelSpec
 from mnemopg.parsing import PARSER_NAME, PARSER_VERSION
 from mnemopg.retrieval import RetrievalHit, SimilarityMetric, retrieve_chunks
 
@@ -232,3 +239,71 @@ def test_profile_isolation_and_archives(pg_engine: Engine) -> None:
         assert ids() == [b]
         assert ids(archived.id) == []
         assert ids(run=experiment.id) == []
+
+
+def test_ask_releases_sessions_before_provider_calls(
+    pg_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = False
+
+    def embed(texts: Sequence[str]) -> list[list[float]]:
+        assert not active
+        return FixedProvider().embed_queries(texts)
+
+    def complete(*args: object, **kwargs: object) -> LLMCompletion:
+        assert not active
+        return LLMCompletion("Облако [S1][S8].", finish_reason="stop")
+
+    with pg_engine.connect() as connection:
+        connection.begin()
+        factory = sessionmaker(
+            bind=connection,
+            join_transaction_mode="create_savepoint",
+        )
+
+        @contextmanager
+        def scope() -> Iterator[Session]:
+            nonlocal active
+            assert not active
+            active = True
+            try:
+                with factory.begin() as session:
+                    yield session
+            finally:
+                active = False
+
+        with scope() as session:
+            target = Collection(name=f"ask-{uuid4()}")
+            model = EmbeddingModel(
+                provider="test",
+                model_name="retrieval",
+                version="1",
+                dimension=2,
+            )
+            session.add_all([target, model])
+            session.flush()
+            collection_id = target.id
+            document = Document(collection_id=collection_id, title="Cloud")
+            session.add(document)
+            session.flush()
+            run = add_run(session, document, 1)
+            chunk_id = add_vector(session, run, model, 0, [1.0, 0.0])
+
+        settings = SimpleNamespace(generation=GenerationSettings(), llm=None)
+        provider = SimpleNamespace(model=FixedProvider.model, embed_queries=embed)
+        llm = SimpleNamespace(model=LLMModelSpec("test", "chat"), complete=complete)
+        overrides = app.dependency_overrides
+        monkeypatch.setitem(overrides, deps.get_settings, lambda: settings)
+        monkeypatch.setitem(overrides, deps.get_session_scope, lambda: scope)
+        monkeypatch.setitem(overrides, deps.get_embedding_provider, lambda: provider)
+        monkeypatch.setitem(overrides, deps.get_llm_provider, lambda: llm)
+        response = TestClient(app).post(
+            f"/collections/{collection_id}/ask",
+            json={"question": "cloud"},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["answer"] == "Облако [S1]."
+        assert body["sources"][0]["chunk_id"] == str(chunk_id)
+        assert body["sources"][0]["quote"] == "chunk 0"

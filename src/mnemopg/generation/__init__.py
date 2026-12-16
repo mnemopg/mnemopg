@@ -8,6 +8,7 @@ from mnemopg.generation.errors import (
     LLMResponseError,
     LLMUnavailableError,
 )
+from mnemopg.generation.factory import build_llm_provider
 from mnemopg.generation.models import (
     AnswerSource,
     GeneratedAnswer,
@@ -41,5 +42,6 @@ __all__ = [
     "LLMUnavailableError",
     "OpenAICompatibleLLMProvider",
     "SourceChunk",
+    "build_llm_provider",
     "generate_answer",
 ]

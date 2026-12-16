@@ -34,7 +34,7 @@ class FakeLLM:
 
 def test_answer_lists_only_the_cited_fragments_with_their_original_numbers(make_chunk) -> None:
     chunks = [make_chunk("First fragment."), make_chunk("Second fragment."), make_chunk("Third fragment.")]
-    llm = FakeLLM("Факт из третьего [3] и первого [1].")
+    llm = FakeLLM("Факт из третьего [S3] и первого [S1].")
 
     result = generate_answer("Вопрос?", chunks, llm)
 
@@ -49,7 +49,12 @@ def test_answer_lists_only_the_cited_fragments_with_their_original_numbers(make_
 def test_source_carries_document_page_and_offsets(make_chunk) -> None:
     chunk = make_chunk("Text", title="NIST SP 800-145", page_start=4, page_end=5)
 
-    source = generate_answer("Q?", [chunk], FakeLLM("Ответ [1]."), GenerationOptions()).sources[0]
+    source = generate_answer(
+        "Q?",
+        [chunk],
+        FakeLLM("Ответ [S1]."),
+        GenerationOptions(),
+    ).sources[0]
 
     assert (source.document_title, source.page_start, source.page_end) == ("NIST SP 800-145", 4, 5)
     assert (source.document_id, source.document_version_id) == (chunk.document_id, chunk.document_version_id)
@@ -101,7 +106,7 @@ def test_empty_question_is_rejected_before_any_call(make_chunk) -> None:
 
 
 def test_prompt_and_options_reach_the_provider(make_chunk) -> None:
-    llm = FakeLLM("Ответ [1].")
+    llm = FakeLLM("Ответ [S1].")
     options = GenerationOptions(temperature=0.2, max_tokens=123, max_context_chars=2000)
 
     generate_answer("Что такое облако?", [make_chunk("Cloud text.")], llm, options)
@@ -109,7 +114,7 @@ def test_prompt_and_options_reach_the_provider(make_chunk) -> None:
     call = llm.calls[0]
     assert (call["temperature"], call["max_tokens"]) == (0.2, 123)
     user = call["messages"][1].content
-    assert "[1] NIST Cloud, стр. 3\nCloud text." in user
+    assert "[S1] NIST Cloud, стр. 3\nCloud text." in user
     assert user.endswith("Вопрос: Что такое облако?")
 
 
@@ -124,7 +129,7 @@ def test_provider_errors_pass_through(make_chunk) -> None:
 
 
 def test_logs_never_contain_question_fragments_or_answer(make_chunk, caplog) -> None:
-    llm = FakeLLM("SECRET-ANSWER [1]")
+    llm = FakeLLM("SECRET-ANSWER [S1]")
 
     with caplog.at_level(logging.DEBUG):
         generate_answer("SECRET-QUESTION?", [make_chunk("SECRET-FRAGMENT")], llm)
@@ -137,3 +142,20 @@ def test_logs_never_contain_question_fragments_or_answer(make_chunk, caplog) -> 
 def test_answer_made_only_of_reasoning_is_a_response_error(make_chunk) -> None:
     with pytest.raises(LLMResponseError):
         generate_answer("Q?", [make_chunk()], FakeLLM("<think>долго думал и не закончил"))
+
+
+def test_quote_is_limited_to_visible_text(make_chunk) -> None:
+    chunk = make_chunk("x" * 600 + "HIDDEN")
+    options = GenerationOptions(max_context_chars=500, max_quote_chars=700)
+    llm = FakeLLM("Answer [S1]")
+    result = generate_answer("Q?", [chunk], llm, options)
+    source = result.sources[0]
+    assert source.quote in llm.calls[0]["messages"][1].content
+    assert "HIDDEN" not in source.quote
+    assert source.char_end == chunk.char_end
+
+
+@pytest.mark.parametrize("text", ["[S99]", "[S1]"])
+def test_citation_without_answer_is_rejected(make_chunk, text: str) -> None:
+    with pytest.raises(LLMResponseError):
+        generate_answer("Q?", [make_chunk()], FakeLLM(text))

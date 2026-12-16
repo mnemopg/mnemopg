@@ -8,7 +8,11 @@ from fastapi.testclient import TestClient
 from mnemopg.api import dependencies as deps
 from mnemopg.api.app import app
 from mnemopg.config import GenerationSettings, LLMSettings
-from mnemopg.embeddings import EmbeddingRequestError, EmbeddingUnavailableError
+from mnemopg.embeddings import (
+    EmbeddingConfigError,
+    EmbeddingRequestError,
+    EmbeddingUnavailableError,
+)
 from mnemopg.generation import (
     GenerationOptions,
     LLMCompletion,
@@ -23,8 +27,13 @@ from mnemopg.retrieval import RetrievalHit
 class FakeLLM:
     model = LLMModelSpec("fake", "fake-chat")
 
-    def __init__(self, text: str = "Пять характеристик [1].", error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        text: str = "Пять характеристик [S1].",
+        error: Exception | None = None,
+    ) -> None:
         self.text = text
+        self.finish_reason = "stop"
         self.error = error
         self.calls: list[dict] = []
 
@@ -32,7 +41,7 @@ class FakeLLM:
         self.calls.append({"temperature": temperature, "max_tokens": max_tokens})
         if self.error is not None:
             raise self.error
-        return LLMCompletion(self.text)
+        return LLMCompletion(self.text, finish_reason=self.finish_reason)
 
 
 def make_hit(score: float = 0.8) -> RetrievalHit:
@@ -73,13 +82,16 @@ def api(monkeypatch):
     def scope():
         yield SimpleNamespace(get=lambda model, pk: object() if state.collection_exists else None)
 
-    def retrieve_chunks(session, query, collection_id, provider, **kwargs):
+    def retrieve_chunks_scoped(session, query, collection_id, provider, **kwargs):
         state.search_calls.append(kwargs)
         if state.search_error is not None:
             raise state.search_error
         return state.hits
 
-    monkeypatch.setattr("mnemopg.qa.service.retrieve_chunks", retrieve_chunks)
+    monkeypatch.setattr(
+        "mnemopg.qa.service.retrieve_chunks_scoped",
+        retrieve_chunks_scoped,
+    )
     app.dependency_overrides[deps.get_settings] = lambda: state.settings
     app.dependency_overrides[deps.get_session_scope] = lambda: scope
     app.dependency_overrides[deps.get_embedding_provider] = lambda: object()
@@ -100,10 +112,11 @@ def test_answer_comes_with_sources(api) -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert body["answer"] == "Пять характеристик [1]."
+    assert body["answer"] == "Пять характеристик [S1]."
     assert (body["sufficient"], body["cited"]) == (True, True)
     assert (body["provider"], body["model_name"]) == ("fake", "fake-chat")
-    assert body["prompt_version"]
+    assert body["truncated"] is False
+    assert body["prompt_version"] == "answer-v2"
     source = body["sources"][0]
     assert source["number"] == 1
     assert source["document_title"] == "NIST SP 800-145"
@@ -183,9 +196,13 @@ def test_model_errors_become_502_or_503(api, error, status, code) -> None:
 
 @pytest.mark.parametrize(
     ("error", "status"),
-    [(EmbeddingUnavailableError("down"), 503), (EmbeddingRequestError("HTTP 401"), 502)],
+    [
+        (EmbeddingConfigError("config"), 500),
+        (EmbeddingUnavailableError("down"), 503),
+        (EmbeddingRequestError("HTTP 401"), 502),
+    ],
 )
-def test_embedding_errors_during_search_become_502_or_503(api, error, status) -> None:
+def test_embedding_errors_during_search(api, error, status) -> None:
     client, state = api
     state.search_error = error
 
@@ -222,6 +239,10 @@ def test_invalid_request_gives_422(api, payload) -> None:
     response = client.post(f"/collections/{uuid4()}/ask", json=payload)
 
     assert response.status_code == 422
+    assert response.json() == {
+        "code": "validation_error",
+        "message": "Некорректные параметры запроса",
+    }
     assert state.search_calls == []
 
 
@@ -255,3 +276,21 @@ def test_generation_options_take_temperature_and_tokens_from_llm_settings() -> N
     options = deps.get_generation_options(SimpleNamespace(llm=llm, generation=GenerationSettings()))
 
     assert (options.temperature, options.max_tokens) == (0.5, 321)
+
+
+def test_partial_answer_and_removed_citations(api) -> None:
+    client, state = api
+    state.llm.text = "Пять характеристик [S1][S999]."
+    state.llm.finish_reason = "length"
+    body = ask(client).json()
+    assert body["truncated"] is True
+    assert body["answer"] == "Пять характеристик [S1]."
+    assert body["cited"] is True
+    assert len(body["sources"]) == 1
+
+
+def test_validation_schema_matches_openapi() -> None:
+    route = app.openapi()["paths"]["/collections/{collection_id}/ask"]["post"]
+    content = route["responses"]["422"]["content"]
+    schema = content["application/json"]["schema"]
+    assert schema["$ref"] == "#/components/schemas/ErrorResponse"

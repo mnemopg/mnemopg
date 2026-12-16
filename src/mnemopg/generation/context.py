@@ -1,7 +1,7 @@
 """Build the numbered context for the prompt. Pure function, no I/O."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mnemopg.generation.models import SourceChunk
 
@@ -38,7 +38,12 @@ def build_context(chunks: Sequence[SourceChunk], max_chars: int) -> Context:
         if not body:
             continue
         title = " ".join(chunk.document_title.split())
-        header = f"[{len(used) + 1}] {title}, {format_pages(chunk.page_start, chunk.page_end)}\n"
+        # Reserve most of the context budget for evidence even with long filenames.
+        title_limit = max_chars // 4
+        if len(title) > title_limit:
+            title = title[: max(0, title_limit - 1)] + "…"
+        pages = format_pages(chunk.page_start, chunk.page_end)
+        header = f"[S{len(used) + 1}] {title}, {pages}\n"
         separator = len(_BLOCK_SEPARATOR) if blocks else 0
         room = max_chars - total - separator - len(header)
         if room <= 0:
@@ -48,6 +53,6 @@ def build_context(chunks: Sequence[SourceChunk], max_chars: int) -> Context:
                 break
             body = body[:room]
         blocks.append(header + body)
-        used.append(chunk)
+        used.append(replace(chunk, text=body))
         total += separator + len(header) + len(body)
     return Context(_BLOCK_SEPARATOR.join(blocks), tuple(used))
