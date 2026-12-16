@@ -22,7 +22,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from mnemopg.chunking import ChunkingStrategy, FixedSizeStrategy, chunk_parsed_document
+from mnemopg.chunking import DEFAULT_STRATEGY, ChunkingStrategy, chunk_parsed_document
 from mnemopg.db.models import DocumentVersion
 from mnemopg.embeddings import EmbeddingProvider, embed_chunking_run
 from mnemopg.ingestion.errors import translating
@@ -34,9 +34,6 @@ from mnemopg.storage.s3 import S3Storage, get_object
 logger = logging.getLogger(__name__)
 
 SessionScope = Callable[[], AbstractContextManager[Session]]
-
-# Рабочие значения, подлежат уточнению по результатам экспериментов.
-DEFAULT_STRATEGY = FixedSizeStrategy(chunk_size=1000, chunk_overlap=200)
 
 
 @dataclass(frozen=True, slots=True)

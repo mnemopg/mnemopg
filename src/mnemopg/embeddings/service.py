@@ -2,7 +2,6 @@
 """Embedding use-case: register the model and store missing vectors for a run."""
 
 from itertools import batched
-from math import isfinite
 from uuid import UUID
 
 from sqlalchemy import select
@@ -13,9 +12,9 @@ from mnemopg.db.models import Chunk, ChunkingRun, Embedding, EmbeddingModel
 from mnemopg.embeddings.errors import (
     ChunkingRunNotFoundError,
     EmbeddingConfigError,
-    InvalidEmbeddingError,
 )
 from mnemopg.embeddings.provider import EmbeddingModelSpec, EmbeddingProvider
+from mnemopg.embeddings.validation import validate_embeddings
 
 
 def _register_model(session: Session, spec: EmbeddingModelSpec) -> EmbeddingModel:
@@ -35,15 +34,6 @@ def _register_model(session: Session, spec: EmbeddingModelSpec) -> EmbeddingMode
     if model.dimension != spec.dimension:
         raise EmbeddingConfigError("Embedding model dimension changed; use a new version")
     return model
-
-
-def _check_vector(vector: object, dimension: int) -> None:
-    if not isinstance(vector, list) or len(vector) != dimension:
-        raise InvalidEmbeddingError("Embedding provider returned an invalid vector")
-    for value in vector:
-        # type() instead of isinstance() to reject bool, which is a subclass of int.
-        if type(value) not in (int, float) or not isfinite(value):
-            raise InvalidEmbeddingError("Embedding provider returned an invalid vector")
 
 
 def embed_chunking_run(
@@ -72,12 +62,13 @@ def embed_chunking_run(
         )
         missing_chunks = session.execute(select(Chunk.id, Chunk.text).where(Chunk.chunking_run_id == chunking_run_id, ~already_embedded).order_by(Chunk.ordinal))
         for batch in batched(missing_chunks, batch_size):
-            vectors = provider.embed_documents([text for _, text in batch])
-            if len(vectors) != len(batch):
-                raise InvalidEmbeddingError("Embedding provider returned the wrong vector count")
+            vectors = validate_embeddings(
+                provider.embed_documents([text for _, text in batch]),
+                count=len(batch),
+                dimension=spec.dimension,
+            )
             rows = []
             for (chunk_id, _), vector in zip(batch, vectors, strict=True):
-                _check_vector(vector, spec.dimension)
                 rows.append(
                     {
                         "chunk_id": chunk_id,

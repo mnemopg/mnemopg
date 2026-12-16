@@ -1,8 +1,6 @@
 # chunking/service.py
 """Chunking use-case: get or create a chunking run and its chunks."""
 
-import hashlib
-import json
 from dataclasses import asdict
 from typing import cast
 from uuid import UUID
@@ -13,24 +11,19 @@ from sqlalchemy.orm import Session
 
 from mnemopg.chunking.builder import build_chunks
 from mnemopg.chunking.errors import ParsedDocumentNotFoundError
-from mnemopg.chunking.strategies import ChunkingStrategy
+from mnemopg.chunking.strategies import (
+    ChunkingStrategy,
+    strategy_hash,
+    strategy_params,
+)
 from mnemopg.db.models import Chunk, ChunkingRun, ParsedDocument
 from mnemopg.parsing import ParsedPage
 
 
-def _params_hash(params: dict[str, object]) -> str:
-    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def chunk_parsed_document(session: Session, parsed_document_id: UUID, strategy: ChunkingStrategy) -> ChunkingRun:
     """Get or create a run and its chunks. The caller owns the transaction."""
-    params = {
-        "strategy": strategy.name,
-        "chunk_size": strategy.chunk_size,
-        "chunk_overlap": strategy.chunk_overlap,
-    }
-    params_hash = _params_hash(params)
+    params = strategy_params(strategy)
+    params_hash = strategy_hash(strategy)
     lookup = select(ChunkingRun).filter_by(parsed_document_id=parsed_document_id, params_hash=params_hash)
     existing = session.scalar(lookup)
     if existing is not None:

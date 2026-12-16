@@ -1,6 +1,8 @@
 # chunking/strategies.py
 """Chunking strategies. Pure logic: they only split a string into spans."""
 
+import hashlib
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
@@ -42,3 +44,22 @@ class FixedSizeStrategy:
             yield start, end
             if end == len(text):
                 break
+
+
+DEFAULT_STRATEGY = FixedSizeStrategy(chunk_size=1000, chunk_overlap=200)
+
+
+def strategy_params(strategy: ChunkingStrategy) -> dict[str, object]:
+    """Return the persisted parameters that identify a chunking strategy."""
+    return {
+        "strategy": strategy.name,
+        "chunk_size": strategy.chunk_size,
+        "chunk_overlap": strategy.chunk_overlap,
+    }
+
+
+def strategy_hash(strategy: ChunkingStrategy) -> str:
+    """Use the same canonical profile key for ingestion and exact search."""
+    params = strategy_params(strategy)
+    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

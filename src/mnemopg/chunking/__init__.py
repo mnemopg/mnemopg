@@ -8,9 +8,15 @@ from mnemopg.chunking.errors import (
     ParsedDocumentNotFoundError,
 )
 from mnemopg.chunking.service import chunk_parsed_document
-from mnemopg.chunking.strategies import ChunkingStrategy, FixedSizeStrategy
+from mnemopg.chunking.strategies import (
+    DEFAULT_STRATEGY,
+    ChunkingStrategy,
+    FixedSizeStrategy,
+    strategy_hash,
+)
 
 __all__ = [
+    "DEFAULT_STRATEGY",
     "ChunkDraft",
     "ChunkingError",
     "ChunkingStrategy",
@@ -19,4 +25,5 @@ __all__ = [
     "ParsedDocumentNotFoundError",
     "build_chunks",
     "chunk_parsed_document",
+    "strategy_hash",
 ]
