@@ -8,4 +8,4 @@ class RetrievalError(Exception):
 
 
 class InvalidQueryError(RetrievalError):
-    """The query parameters or query vector cannot be used for retrieval."""
+    """The search parameters supplied by the caller are invalid."""

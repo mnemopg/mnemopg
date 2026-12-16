@@ -3,6 +3,7 @@
 from mnemopg.db.models import (
     Chunk,
     ChunkingRun,
+    Collection,
     Document,
     DocumentVersion,
     Embedding,
@@ -13,6 +14,7 @@ from mnemopg.db.models import (
 __all__ = [
     "Chunk",
     "ChunkingRun",
+    "Collection",
     "Document",
     "DocumentVersion",
     "Embedding",

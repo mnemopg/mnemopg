@@ -17,6 +17,7 @@ from mnemopg.embeddings.openai_compat import OpenAICompatibleEmbeddingProvider
 from mnemopg.embeddings.provider import EmbeddingModelSpec, EmbeddingProvider
 from mnemopg.embeddings.qwen import QwenEmbeddingProvider
 from mnemopg.embeddings.service import embed_chunking_run
+from mnemopg.embeddings.validation import validate_embeddings
 
 __all__ = [
     "ChunkingRunNotFoundError",
@@ -32,4 +33,5 @@ __all__ = [
     "build_embedding_provider",
     "build_local_embedding_provider",
     "embed_chunking_run",
+    "validate_embeddings",
 ]

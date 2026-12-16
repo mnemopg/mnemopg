@@ -9,6 +9,7 @@ from mnemopg.embeddings import (
 from mnemopg.ingestion.errors import translating
 from mnemopg.jobs.errors import Interrupted, PermanentError, TransientError
 from mnemopg.parsing import PdfParseError
+from mnemopg.retrieval import InvalidQueryError
 from mnemopg.storage.storage_exceptions import (
     ObjectNotFoundError,
     StorageUnavailableError,
@@ -22,6 +23,7 @@ from mnemopg.storage.storage_exceptions import (
         (ObjectNotFoundError("get_content", "k"), PermanentError),
         (EmbeddingUnavailableError("provider is down"), TransientError),
         (EmbeddingRequestError("rejected"), PermanentError),
+        (InvalidQueryError("bad query"), PermanentError),
         (InvalidEmbeddingError("bad vector"), PermanentError),
         (PdfParseError("broken"), PermanentError),
         (ParsedDocumentNotFoundError("missing"), PermanentError),

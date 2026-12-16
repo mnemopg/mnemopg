@@ -1,21 +1,24 @@
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from mnemopg.chunking import DEFAULT_STRATEGY, FixedSizeStrategy, chunk_parsed_document
 from mnemopg.db import (
     Chunk,
     ChunkingRun,
+    Collection,
     Document,
     DocumentVersion,
     Embedding,
     EmbeddingModel,
     ParsedDocument,
 )
-from mnemopg.db.models import Collection
 from mnemopg.embeddings import EmbeddingModelSpec
+from mnemopg.parsing import PARSER_NAME, PARSER_VERSION
 from mnemopg.retrieval import RetrievalHit, SimilarityMetric, retrieve_chunks
 
 pytestmark = pytest.mark.integration
@@ -24,7 +27,10 @@ pytestmark = pytest.mark.integration
 class FixedProvider:
     model = EmbeddingModelSpec("test", "retrieval", "1", 2)
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        raise AssertionError("Retrieval must only embed queries")
+
+    def embed_queries(self, texts: Sequence[str]) -> list[list[float]]:
         assert list(texts) == ["cloud"]
         return [[1.0, 0.0]]
 
@@ -42,23 +48,15 @@ def add_run(session: Session, document: Document, version: int) -> ChunkingRun:
     session.flush()
     parsed = ParsedDocument(
         document_version_id=source.id,
-        parser_name="test",
-        parser_version="1",
+        parser_name=PARSER_NAME,
+        parser_version=PARSER_VERSION,
         page_count=3,
         pages=[],
     )
     session.add(parsed)
     session.flush()
-    run = ChunkingRun(
-        parsed_document_id=parsed.id,
-        strategy="fixed",
-        chunk_size=100,
-        chunk_overlap=0,
-        params_hash="0" * 64,
-    )
-    session.add(run)
-    session.flush()
-    return run
+    document.current_version_id = source.id
+    return chunk_parsed_document(session, parsed.id, DEFAULT_STRATEGY)
 
 
 def add_vector(
@@ -156,8 +154,11 @@ def test_exact_retrieval_on_pgvector(pg_engine: Engine) -> None:
         assert [hit.score for hit in hits] == pytest.approx([1.0, 1.0, 1.0, 0.0])
 
         hits = search(SimilarityMetric.INNER_PRODUCT, 3)
-        assert [hit.chunk_id for hit in hits] == [revised, farther, expected_ties[0]]
-        assert [hit.score for hit in hits] == pytest.approx([3.0, 2.0, 1.0])
+        assert [hit.chunk_id for hit in hits] == [revised]
+        assert hits[0].score == pytest.approx(3.0)
+        hits = search(SimilarityMetric.INNER_PRODUCT, 3, version)
+        assert [hit.chunk_id for hit in hits] == [farther, *expected_ties]
+        assert [hit.score for hit in hits] == pytest.approx([2.0, 1.0, 1.0])
 
         hits = retrieve_chunks(
             session,
@@ -169,3 +170,65 @@ def test_exact_retrieval_on_pgvector(pg_engine: Engine) -> None:
             chunking_run_id=run.id,
         )
         assert [hit.chunk_id for hit in hits] == [farther]
+
+
+def test_profile_isolation_and_archives(pg_engine: Engine) -> None:
+    with Session(pg_engine) as session:
+        collection = Collection(name=f"profiles-{uuid4()}")
+        model = EmbeddingModel(
+            provider="test",
+            model_name="retrieval",
+            version="1",
+            dimension=2,
+        )
+        session.add_all([collection, model])
+        session.flush()
+        first = Document(collection_id=collection.id, title="First")
+        second = Document(collection_id=collection.id, title="Second")
+        session.add_all([first, second])
+        session.flush()
+        standard = add_run(session, first, 1)
+        other = add_run(session, second, 1)
+        alternate = FixedSizeStrategy(500, 100)
+        parsed_id = standard.parsed_document_id
+        experiment = chunk_parsed_document(session, parsed_id, alternate)
+        old_parse = ParsedDocument(
+            document_version_id=first.current_version_id,
+            parser_name=PARSER_NAME,
+            parser_version="old",
+            page_count=1,
+            pages=[],
+        )
+        session.add(old_parse)
+        session.flush()
+        old_run = chunk_parsed_document(session, old_parse.id, DEFAULT_STRATEGY)
+        a = add_vector(session, standard, model, 0, [1.0, 0.0])
+        b = add_vector(session, other, model, 0, [2.0, 0.0])
+        c = add_vector(session, experiment, model, 0, [3.0, 0.0])
+        add_vector(session, old_run, model, 0, [4.0, 0.0])
+        session.flush()
+
+        def ids(version: UUID | None = None, run: UUID | None = None) -> list[UUID]:
+            hits = retrieve_chunks(
+                session,
+                "cloud",
+                collection.id,
+                FixedProvider(),
+                top_k=10,
+                metric="inner_product",
+                document_version_id=version,
+                chunking_run_id=run,
+            )
+            return [hit.chunk_id for hit in hits]
+
+        assert ids() == [b, a]
+        assert ids(first.current_version_id) == [a]
+        assert ids(run=experiment.id) == [c]
+        assert ids(second.current_version_id, experiment.id) == []
+        archived = session.get(DocumentVersion, first.current_version_id)
+        assert archived is not None
+        archived.archived_at = datetime.now(UTC)
+        session.flush()
+        assert ids() == [b]
+        assert ids(archived.id) == []
+        assert ids(run=experiment.id) == []

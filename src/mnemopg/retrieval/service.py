@@ -1,13 +1,12 @@
 """Exact top-k search over chunks with stored embeddings."""
 
-from math import isfinite
-from struct import error, pack, unpack
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, func, select
 from sqlalchemy.orm import Session
 
+from mnemopg.chunking import DEFAULT_STRATEGY, strategy_hash
 from mnemopg.db import (
     Chunk,
     ChunkingRun,
@@ -17,7 +16,14 @@ from mnemopg.db import (
     EmbeddingModel,
     ParsedDocument,
 )
-from mnemopg.embeddings import EmbeddingProvider
+from mnemopg.embeddings import (
+    EmbeddingConfigError,
+    EmbeddingModelSpec,
+    EmbeddingProvider,
+    InvalidEmbeddingError,
+    validate_embeddings,
+)
+from mnemopg.parsing import PARSER_NAME, PARSER_VERSION
 from mnemopg.retrieval.errors import InvalidQueryError
 from mnemopg.retrieval.result import RetrievalHit, SimilarityMetric
 
@@ -35,12 +41,14 @@ def retrieve_chunks(
 ) -> list[RetrievalHit]:
     """Rank chunks for the provider's model in the given collection.
 
-    An omitted version searches all versions. A run can narrow a pilot search
-    to one chunking result. Score is cosine similarity, negative Euclidean
+    Default to current versions and the standard ingestion profile. Explicit
+    version or run IDs allow historical sources. Only an explicit run bypasses
+    the profile filter. Archived versions are always excluded.
+    Score is cosine similarity, negative Euclidean
     distance, or inner product. Equal scores are ordered by chunk ID.
     The caller owns the transaction.
     """
-    if not query.strip() or top_k <= 0:
+    if not query.strip() or type(top_k) is not int or top_k <= 0:
         raise InvalidQueryError("Query must be nonempty and top_k must be positive")
     try:
         metric = SimilarityMetric(metric)
@@ -48,31 +56,42 @@ def retrieve_chunks(
         raise InvalidQueryError("Unsupported similarity metric") from exc
 
     spec = provider.model
-    lookup = select(EmbeddingModel.id, EmbeddingModel.dimension).filter_by(
-        provider=spec.provider,
-        model_name=spec.model_name,
-        version=spec.version,
-    )
-    model = session.execute(lookup).one_or_none()
-    if model is None:
+    model_id = _find_model(session, spec)
+    if model_id is None:
         return []
-    model_id, dimension = model
-    if dimension <= 0 or dimension != spec.dimension:
-        raise InvalidQueryError("Provider dimension does not match the stored model")
-
-    vectors = provider.embed([query])
-    if len(vectors) != 1 or len(vectors[0]) != dimension:
-        raise InvalidQueryError("Provider returned an invalid query vector")
-    # Validate in pgvector's float32 precision, including underflow to zero.
-    try:
-        vector = list(unpack(f"{dimension}f", pack(f"{dimension}f", *vectors[0])))
-    except (error, OverflowError) as exc:
-        raise InvalidQueryError("Provider returned an invalid query vector") from exc
-    if not all(map(isfinite, vector)):
-        raise InvalidQueryError("Provider returned an invalid query vector")
+    dimension = spec.dimension
+    vectors = validate_embeddings(
+        provider.embed_queries([query]),
+        count=1,
+        dimension=dimension,
+    )
+    vector = vectors[0]
     if metric is SimilarityMetric.COSINE and not any(vector):
-        raise InvalidQueryError("Cosine similarity requires a nonzero query vector")
+        raise InvalidEmbeddingError("Cosine similarity requires a nonzero query vector")
 
+    return _rank_candidates(
+        session,
+        collection_id,
+        model_id,
+        vector,
+        metric,
+        top_k,
+        document_version_id,
+        chunking_run_id,
+    )
+
+
+def _rank_candidates(
+    session: Session,
+    collection_id: UUID,
+    model_id: UUID,
+    vector: list[float],
+    metric: SimilarityMetric,
+    top_k: int,
+    document_version_id: UUID | None,
+    chunking_run_id: UUID | None,
+) -> list[RetrievalHit]:
+    dimension = len(vector)
     eligible = (
         select(
             Chunk.id.label("chunk_id"),
@@ -95,14 +114,25 @@ def retrieve_chunks(
         .join(Document, Document.id == DocumentVersion.document_id)
         .where(
             Document.collection_id == collection_id,
+            DocumentVersion.archived_at.is_(None),
             Embedding.embedding_model_id == model_id,
             func.vector_dims(Embedding.vector) == dimension,
         )
     )
     if document_version_id is not None:
         eligible = eligible.where(DocumentVersion.id == document_version_id)
+    elif chunking_run_id is None:
+        eligible = eligible.where(DocumentVersion.id == Document.current_version_id)
+
     if chunking_run_id is not None:
         eligible = eligible.where(ChunkingRun.id == chunking_run_id)
+    else:
+        # A run ID belongs to one parsed document. The profile spans the collection.
+        eligible = eligible.where(
+            ParsedDocument.parser_name == PARSER_NAME,
+            ParsedDocument.parser_version == PARSER_VERSION,
+            ChunkingRun.params_hash == strategy_hash(DEFAULT_STRATEGY),
+        )
     if metric is SimilarityMetric.COSINE:
         eligible = eligible.where(func.vector_norm(Embedding.vector) > 0)
 
@@ -125,3 +155,18 @@ def retrieve_chunks(
     statement = select(*source_fields, score.label("score"))
     statement = statement.order_by(distance, columns.chunk_id).limit(top_k)
     return [RetrievalHit(**row) for row in session.execute(statement).mappings()]
+
+
+def _find_model(session: Session, spec: EmbeddingModelSpec) -> UUID | None:
+    lookup = select(EmbeddingModel.id, EmbeddingModel.dimension).filter_by(
+        provider=spec.provider,
+        model_name=spec.model_name,
+        version=spec.version,
+    )
+    model = session.execute(lookup).one_or_none()
+    if model is None:
+        return None
+    model_id, dimension = model
+    if dimension <= 0 or dimension != spec.dimension:
+        raise EmbeddingConfigError("Provider dimension does not match the stored model")
+    return model_id
