@@ -1,5 +1,6 @@
 import json
 import socket
+import traceback
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -234,3 +235,10 @@ def test_query_instruction_is_not_repeated_on_retry(endpoint: tuple) -> None:
     assert client.embed_queries(["a"]) == [[1]]
     inputs = [body["input"] for _, _, body in requests]
     assert inputs == [["Instruct: Find docs.\nQuery:a"]] * 2
+
+
+def test_bad_key_is_absent_from_traceback() -> None:
+    key = "SENTINEL\nBAD"
+    with pytest.raises(EmbeddingRequestError) as caught:
+        provider("https://example.org", api_key=key)
+    assert "SENTINEL" not in "".join(traceback.format_exception(caught.value))

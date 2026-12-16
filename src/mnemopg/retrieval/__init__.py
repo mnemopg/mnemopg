@@ -2,7 +2,7 @@
 
 from mnemopg.retrieval.errors import InvalidQueryError, RetrievalError
 from mnemopg.retrieval.result import RetrievalHit, SimilarityMetric
-from mnemopg.retrieval.service import retrieve_chunks
+from mnemopg.retrieval.service import retrieve_chunks, retrieve_chunks_scoped
 
 __all__ = [
     "InvalidQueryError",
@@ -10,4 +10,5 @@ __all__ = [
     "RetrievalHit",
     "SimilarityMetric",
     "retrieve_chunks",
+    "retrieve_chunks_scoped",
 ]

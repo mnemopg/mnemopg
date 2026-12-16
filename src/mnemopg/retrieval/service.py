@@ -1,5 +1,7 @@
 """Exact top-k search over chunks with stored embeddings."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
@@ -48,6 +50,30 @@ def retrieve_chunks(
     distance, or inner product. Equal scores are ordered by chunk ID.
     The caller owns the transaction.
     """
+    return retrieve_chunks_scoped(
+        lambda: nullcontext(session),
+        query,
+        collection_id,
+        provider,
+        top_k=top_k,
+        metric=metric,
+        document_version_id=document_version_id,
+        chunking_run_id=chunking_run_id,
+    )
+
+
+def retrieve_chunks_scoped(
+    session_scope: Callable[[], AbstractContextManager[Session]],
+    query: str,
+    collection_id: UUID,
+    provider: EmbeddingProvider,
+    *,
+    top_k: int,
+    metric: SimilarityMetric | str,
+    document_version_id: UUID | None = None,
+    chunking_run_id: UUID | None = None,
+) -> list[RetrievalHit]:
+    """Release the lookup session before embedding an interactive query."""
     if not query.strip() or type(top_k) is not int or top_k <= 0:
         raise InvalidQueryError("Query must be nonempty and top_k must be positive")
     try:
@@ -56,7 +82,8 @@ def retrieve_chunks(
         raise InvalidQueryError("Unsupported similarity metric") from exc
 
     spec = provider.model
-    model_id = _find_model(session, spec)
+    with session_scope() as session:
+        model_id = _find_model(session, spec)
     if model_id is None:
         return []
     dimension = spec.dimension
@@ -69,16 +96,17 @@ def retrieve_chunks(
     if metric is SimilarityMetric.COSINE and not any(vector):
         raise InvalidEmbeddingError("Cosine similarity requires a nonzero query vector")
 
-    return _rank_candidates(
-        session,
-        collection_id,
-        model_id,
-        vector,
-        metric,
-        top_k,
-        document_version_id,
-        chunking_run_id,
-    )
+    with session_scope() as session:
+        return _rank_candidates(
+            session,
+            collection_id,
+            model_id,
+            vector,
+            metric,
+            top_k,
+            document_version_id,
+            chunking_run_id,
+        )
 
 
 def _rank_candidates(

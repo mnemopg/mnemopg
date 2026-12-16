@@ -114,6 +114,35 @@ class LocalEmbeddingSettings(BaseModel):
         return url
 
 
+class LLMSettings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    base_url: HttpUrl
+    model_name: str
+    api_key: SecretStr | None = None
+    provider_name: Annotated[str, Field(min_length=1, max_length=50)] = "llm"
+    timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 60.0
+    max_attempts: Annotated[int, Field(ge=1, le=5)] = 2
+    temperature: Annotated[float, Field(ge=0, le=2, allow_inf_nan=False)] = 0.0
+    max_tokens: Annotated[int, Field(ge=1, le=8192)] = 800
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, url: HttpUrl) -> HttpUrl:
+        if url.username or url.password or url.query or url.fragment:
+            raise ValueError("LLM base URL must have no credentials, query, or fragment")
+        return url
+
+
+class GenerationSettings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    top_k: Annotated[int, Field(ge=1, le=20)] = 5
+    min_score: Annotated[float, Field(ge=-1.0, le=1.0, allow_inf_nan=False)] = 0.0
+    max_context_chars: Annotated[int, Field(ge=500, le=100000)] = 12000
+    max_quote_chars: Annotated[int, Field(ge=50, le=2000)] = 300
+
+
 class DocumentsSettings(BaseModel):
     model_config = ConfigDict(frozen=True)
     max_upload_bytes: int = 50 * 1024 * 1024
@@ -138,6 +167,8 @@ class MnemopgSettings(BaseSettings):
     embeddings_backend: Literal["qwen", "local"] = "qwen"
     local_embeddings: LocalEmbeddingSettings | None = None
     qwen_embeddings: QwenEmbeddingSettings | None = None
+    llm: LLMSettings | None = None
+    generation: GenerationSettings = GenerationSettings()
     document: DocumentsSettings = DocumentsSettings()
 
     def get_db_url(self):
