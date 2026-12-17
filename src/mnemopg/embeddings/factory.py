@@ -7,7 +7,11 @@ from mnemopg.embeddings.provider import EmbeddingProvider
 from mnemopg.embeddings.qwen import QwenEmbeddingProvider
 
 if TYPE_CHECKING:
-    from mnemopg.config import LocalEmbeddingSettings, MnemopgSettings
+    from mnemopg.config import (
+        LocalEmbeddingSettings,
+        MnemopgSettings,
+        QwenEmbeddingSettings,
+    )
 
 
 def build_local_embedding_provider(
@@ -38,6 +42,13 @@ def build_embedding_provider(settings: "MnemopgSettings") -> EmbeddingProvider |
     qwen = settings.qwen_embeddings
     if qwen is None:
         return None
+    return build_qwen_embedding_provider(qwen)
+
+
+def build_qwen_embedding_provider(
+    qwen: "QwenEmbeddingSettings",
+) -> QwenEmbeddingProvider:
+    """Build the same Qwen client for application and experiment settings."""
     return QwenEmbeddingProvider(
         base_url=str(qwen.base_url),
         api_key=qwen.api_key.get_secret_value(),

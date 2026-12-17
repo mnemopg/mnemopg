@@ -12,6 +12,7 @@ from mnemopg.embeddings.errors import (
 from mnemopg.embeddings.factory import (
     build_embedding_provider,
     build_local_embedding_provider,
+    build_qwen_embedding_provider,
 )
 from mnemopg.embeddings.openai_compat import OpenAICompatibleEmbeddingProvider
 from mnemopg.embeddings.provider import EmbeddingModelSpec, EmbeddingProvider
@@ -32,6 +33,7 @@ __all__ = [
     "QwenEmbeddingProvider",
     "build_embedding_provider",
     "build_local_embedding_provider",
+    "build_qwen_embedding_provider",
     "embed_chunking_run",
     "validate_embeddings",
 ]
