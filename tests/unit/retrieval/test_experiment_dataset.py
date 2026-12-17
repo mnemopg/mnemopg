@@ -83,3 +83,17 @@ def test_holdout_requires_explicit_split(dataset: Path) -> None:
     _, questions, digest = load_dataset(dataset, "holdout")
     assert [q.id for q in questions] == ["held"]
     assert digest == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_reference_answer_is_preserved_in_the_verified_split(dataset: Path) -> None:
+    from retrieval_dataset import load_dataset
+
+    file = dataset / "validation.jsonl"
+    row = json.loads(file.read_bytes())
+    row["reference_answer"] = "Read the documentation."
+    raw = json.dumps(row).encode()
+    file.write_bytes(raw)
+
+    _, questions, digest = load_dataset(dataset)
+    assert questions[0].reference_answer == row["reference_answer"]
+    assert digest == hashlib.sha256(raw).hexdigest()

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from mnemopg.config import get_settings
 from mnemopg.db.db_helper import get_db_helper
+from mnemopg.embedding_profiles import provider_for_profile
 from mnemopg.embeddings import build_embedding_provider
 from mnemopg.ingestion import ingest_document_version
 from mnemopg.jobs import Worker
@@ -43,6 +44,7 @@ def main() -> None:
         session_scope=db.session_scope,
         storage=storage,
         provider=provider,
+        resolve_provider=partial(provider_for_profile, settings),
     )
 
     worker = Worker(

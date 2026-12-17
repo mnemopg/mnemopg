@@ -1,5 +1,6 @@
 """Prepare the exact corpus and chunking runs used by an experiment."""
 
+from dataclasses import dataclass
 from io import BytesIO
 from uuid import UUID
 
@@ -8,10 +9,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mnemopg.chunking import FixedSizeStrategy, chunk_parsed_document
-from mnemopg.db import ChunkingRun, Document, DocumentVersion, ParsedDocument
+from mnemopg.db import Chunk, ChunkingRun, Document, DocumentVersion, ParsedDocument
 from mnemopg.embeddings import EmbeddingProvider
 from mnemopg.parsing import parse_document_version
 from mnemopg.retrieval import RetrievalHit, SimilarityMetric, retrieve_chunks
+
+
+@dataclass(frozen=True, slots=True)
+class RankedChunk:
+    """The stored chunk and its score in a fixed retrieval ranking."""
+
+    chunk_id: UUID
+    score: float
 
 
 def resolve_corpus(
@@ -104,3 +113,32 @@ def rank_corpus(
         )
     ]
     return sorted(hits, key=lambda hit: (-hit.score, hit.chunk_id))[:top_k]
+
+
+def load_ranked_hits(session: Session, ranked: list[RankedChunk]) -> list[RetrievalHit]:
+    """Restore generation context from the immutable chunks in a runner report."""
+    if not ranked:
+        return []
+    query = (
+        select(
+            Chunk.id.label("chunk_id"),
+            Chunk.text,
+            Chunk.page_start,
+            Chunk.page_end,
+            Chunk.char_start,
+            Chunk.char_end,
+            Document.id.label("document_id"),
+            Document.title.label("document_title"),
+            DocumentVersion.id.label("document_version_id"),
+            DocumentVersion.original_filename,
+        )
+        .join(ChunkingRun, Chunk.chunking_run_id == ChunkingRun.id)
+        .join(ParsedDocument, ParsedDocument.id == ChunkingRun.parsed_document_id)
+        .join(DocumentVersion, DocumentVersion.id == ParsedDocument.document_version_id)
+        .join(Document, Document.id == DocumentVersion.document_id)
+        .where(Chunk.id.in_([item.chunk_id for item in ranked]))
+    )
+    chunks = {row["chunk_id"]: dict(row) for row in session.execute(query).mappings()}
+    if len(chunks) != len(ranked):
+        raise DatasetError("Ranked chunks changed after retrieval")
+    return [RetrievalHit(**chunks[item.chunk_id], score=item.score) for item in ranked]

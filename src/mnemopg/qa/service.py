@@ -9,6 +9,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from mnemopg.chunking import FixedSizeStrategy, strategy_hash
 from mnemopg.db import Collection
 from mnemopg.documents import CollectionNotFound
 from mnemopg.embeddings import EmbeddingProvider
@@ -19,13 +20,15 @@ from mnemopg.generation import (
     SourceChunk,
     generate_answer,
 )
+from mnemopg.profiles import RetrievalProfile, profile_for
 from mnemopg.qa.errors import ProviderNotConfigured
 from mnemopg.retrieval import RetrievalHit, SimilarityMetric, retrieve_chunks_scoped
 
 SessionScope = Callable[[], AbstractContextManager[Session]]
 
 
-def _to_source(hit: RetrievalHit) -> SourceChunk:
+def source_from_hit(hit: RetrievalHit) -> SourceChunk:
+    """Adapt a retrieval hit for the generation service."""
     return SourceChunk(
         chunk_id=hit.chunk_id,
         text=hit.text,
@@ -50,22 +53,36 @@ def answer_question(
     top_k: int,
     min_score: float,
     options: GenerationOptions,
+    resolve_provider: Callable[[RetrievalProfile], EmbeddingProvider | None] | None = None,
+    requested_top_k: int | None = None,
 ) -> GeneratedAnswer:
     """Answer from the collection's documents, with sources."""
-    if embedding_provider is None:
+    if embedding_provider is None and resolve_provider is None:
         raise ProviderNotConfigured("Embedding provider is not configured")
     if llm is None:
         raise ProviderNotConfigured("LLM provider is not configured")
     with session_scope() as session:
-        if session.get(Collection, collection_id) is None:
+        collection = session.get(Collection, collection_id)
+        if collection is None:
             raise CollectionNotFound("Коллекция не найдена")
+        profile = profile_for(collection) if resolve_provider is not None else None
+    metric = SimilarityMetric.COSINE
+    params_hash = None
+    if profile is not None and resolve_provider is not None:
+        embedding_provider = resolve_provider(profile)
+        metric = SimilarityMetric(profile.metric)
+        params_hash = strategy_hash(FixedSizeStrategy(profile.chunk_size, profile.chunk_overlap))
+        top_k = profile.top_k
+    if embedding_provider is None:
+        raise ProviderNotConfigured("Embedding provider is not configured for the collection")
     hits = retrieve_chunks_scoped(
         session_scope,
         question,
         collection_id,
         embedding_provider,
-        top_k=top_k,
-        metric=SimilarityMetric.COSINE,
+        top_k=requested_top_k or top_k,
+        metric=metric,
+        chunking_params_hash=params_hash,
     )
-    chunks = [_to_source(hit) for hit in hits if hit.score >= min_score]
+    chunks = [source_from_hit(hit) for hit in hits if profile is not None or hit.score >= min_score]
     return generate_answer(question, chunks, llm, options)

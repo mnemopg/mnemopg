@@ -55,6 +55,7 @@ class Collection(Base):
     id: Mapped[UuidPk]
     name: Mapped[str] = mapped_column(String(255), unique=True)
     description: Mapped[str | None] = mapped_column(Text)
+    active_retrieval_profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[CreatedAt]
 
 
