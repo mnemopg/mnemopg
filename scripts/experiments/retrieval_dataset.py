@@ -1,10 +1,11 @@
-"""Read the fixed validation corpus and score ranked retrieval results."""
+"""Read the fixed corpus and score ranked retrieval results."""
 
 import hashlib
 import json
 from dataclasses import dataclass
 from math import log2
 from pathlib import Path
+from typing import Literal
 
 from mnemopg.retrieval import RetrievalHit
 
@@ -24,21 +25,32 @@ class CorpusDocument:
     path: Path
     pages: int
 
+    def verified_bytes(self) -> bytes:
+        """Bind parsing to the exact bytes verified against the manifest."""
+        data = self.path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != self.sha256:
+            raise DatasetError(f"SHA-256 mismatch for {self.name}")
+        return data
+
 
 @dataclass(frozen=True, slots=True)
 class Question:
-    """A validation query and its distinct relevant document pages."""
+    """A dataset query and its distinct relevant document pages."""
 
     id: str
     text: str
     evidence: frozenset[tuple[str, int]]
 
 
-def load_dataset(path: Path) -> tuple[list[CorpusDocument], list[Question]]:
-    """Read the manifest and validation split, verifying PDF identities."""
+def load_dataset(
+    path: Path,
+    split: Literal["validation", "holdout"] = "validation",
+) -> tuple[list[CorpusDocument], list[Question], str]:
+    """Read the manifest and selected split, verifying PDF identities."""
     try:
         manifest = json.loads((path / "corpus.json").read_text(encoding="utf-8"))
-        lines = (path / "validation.jsonl").read_text(encoding="utf-8").splitlines()
+        raw = (path / f"{split}.jsonl").read_bytes()
+        lines = raw.decode("utf-8").splitlines()
         documents = {}
         for item in manifest:
             name, sha256, pages = item["document"], item["sha256"], item["pages"]
@@ -47,11 +59,9 @@ def load_dataset(path: Path) -> tuple[list[CorpusDocument], list[Question]]:
             if type(pages) is not int or pages < 1:
                 raise DatasetError(f"Invalid page count for {name}")
             source = path / "corpus" / name
-            with source.open("rb") as stream:
-                actual = hashlib.file_digest(stream, "sha256").hexdigest()
-            if actual != sha256:
-                raise DatasetError(f"SHA-256 mismatch for {name}")
-            documents[name] = CorpusDocument(name, sha256, source, pages)
+            document = CorpusDocument(name, sha256, source, pages)
+            document.verified_bytes()
+            documents[name] = document
 
         questions = {}
         for line in filter(str.strip, lines):
@@ -61,8 +71,8 @@ def load_dataset(path: Path) -> tuple[list[CorpusDocument], list[Question]]:
                 raise DatasetError("Each question must have a nonempty string ID")
             if identity in questions or not isinstance(query, str) or not query.strip():
                 raise DatasetError(f"Invalid or duplicate question {identity}")
-            if item.get("split", "validation") != "validation":
-                raise DatasetError(f"Question {identity} is outside validation")
+            if item.get("split", "validation") != split:
+                raise DatasetError(f"Question {identity} is outside {split}")
             evidence = set()
             for reference in item["evidence"]:
                 name, page = reference["document"], reference["page"]
@@ -75,11 +85,15 @@ def load_dataset(path: Path) -> tuple[list[CorpusDocument], list[Question]]:
                 raise DatasetError(f"Missing evidence for {identity}")
             questions[identity] = Question(identity, query, frozenset(evidence))
     except (OSError, KeyError, TypeError, ValueError) as exc:
-        raise DatasetError("Could not read the validation dataset") from exc
+        raise DatasetError(f"Could not read the {split} dataset") from exc
 
     if not documents or not questions:
-        raise DatasetError("Corpus and validation split must be nonempty")
-    return list(documents.values()), list(questions.values())
+        raise DatasetError("Corpus and selected split must be nonempty")
+    return (
+        list(documents.values()),
+        list(questions.values()),
+        hashlib.sha256(raw).hexdigest(),
+    )
 
 
 def score(

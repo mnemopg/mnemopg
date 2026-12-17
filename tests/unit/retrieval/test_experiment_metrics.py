@@ -1,5 +1,4 @@
 import math
-from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -25,9 +24,8 @@ def hit(filename: str, page_start: int, page_end: int) -> RetrievalHit:
 
 
 def test_validation_scores_credit_new_evidence_at_its_first_rank(
-    monkeypatch: pytest.MonkeyPatch,
+    experiment_path: None,
 ) -> None:
-    monkeypatch.syspath_prepend(Path(__file__).parents[3] / "scripts" / "experiments")
     from retrieval_dataset import score
 
     evidence = frozenset({("a.pdf", 2), ("b.pdf", 5)})

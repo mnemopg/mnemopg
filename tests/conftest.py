@@ -71,3 +71,11 @@ def session_scope(session_factory):
 @pytest.fixture
 def pg_queue(session_scope, clock):
     return PgQueue(session_scope, clock)
+
+
+@pytest.fixture
+def experiment_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Expose sibling imports just as invoking the runner by file path does."""
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(Path(__file__).parents[1] / "scripts" / "experiments")

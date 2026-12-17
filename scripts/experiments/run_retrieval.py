@@ -1,7 +1,6 @@
-"""Compare retrieval configurations against a fixed validation dataset."""
+"""Compare retrieval configurations or evaluate one frozen holdout profile."""
 
 import argparse
-import hashlib
 import json
 import os
 from dataclasses import asdict, replace
@@ -126,6 +125,11 @@ def main() -> None:
     """Run the experiment and write a versioned JSON report."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True)
+    parser.add_argument(
+        "--split",
+        choices=("validation", "holdout"),
+        default="validation",
+    )
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--collection", type=UUID, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -141,16 +145,18 @@ def main() -> None:
             raw = json.loads(args.config.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
             raise ConfigurationError("Could not read the configuration JSON") from exc
-        if not isinstance(raw, list) or len(raw) < 2:
+        if not isinstance(raw, list):
+            raise ConfigurationError("Provide a JSON list of configurations")
+        if args.split == "holdout" and len(raw) != 1:
+            raise ConfigurationError("Holdout requires one selected configuration")
+        if args.split == "validation" and len(raw) < 2:
             raise ConfigurationError("Provide at least two configurations")
         configs = [Configuration.model_validate(item) for item in raw]
         if len({config.name for config in configs}) != len(configs):
             raise ConfigurationError("Configuration names must be unique")
         providers = [config.build_provider() for config in configs]
 
-        corpus, questions = load_dataset(args.dataset)
-        validation_path = args.dataset / "validation.jsonl"
-        validation_hash = hashlib.sha256(validation_path.read_bytes()).hexdigest()
+        corpus, questions, split_hash = load_dataset(args.dataset, args.split)
         engine = create_engine(db_url, hide_parameters=True)
         sessions = sessionmaker(engine)
         with sessions() as session:
@@ -171,8 +177,8 @@ def main() -> None:
         report = {
             "schema_version": 1,
             "started_at": started_at,
-            "split": "validation",
-            "validation_sha256": validation_hash,
+            "split": args.split,
+            f"{args.split}_sha256": split_hash,
             "collection_id": str(args.collection),
             "parser": {"name": PARSER_NAME, "version": PARSER_VERSION},
             "corpus": [

@@ -1,5 +1,6 @@
 """Prepare the exact corpus and chunking runs used by an experiment."""
 
+from io import BytesIO
 from uuid import UUID
 
 from retrieval_dataset import CorpusDocument, DatasetError
@@ -55,7 +56,7 @@ def prepare_runs(
     """Get persisted runs for this profile, building only those that are absent."""
     runs = []
     for item in corpus:
-        with item.path.open("rb") as source:
+        with BytesIO(item.verified_bytes()) as source:
             parsed = parse_document_version(session, versions[item.name], source)
         if parsed.page_count != item.pages:
             raise DatasetError(f"Page count mismatch for {item.name}")

@@ -12,8 +12,8 @@ from mnemopg.config import LocalEmbeddingSettings, QwenEmbeddingSettings
 from mnemopg.embeddings import (
     EmbeddingModelSpec,
     EmbeddingProvider,
-    QwenEmbeddingProvider,
     build_local_embedding_provider,
+    build_qwen_embedding_provider,
 )
 from mnemopg.retrieval import SimilarityMetric
 
@@ -70,20 +70,12 @@ class Configuration(BaseModel):
                 raise ConfigurationError(message)
             values["api_key"] = key
         if self.backend == "qwen":
-            qwen = QwenEmbeddingSettings.model_validate(values)
-            provider = QwenEmbeddingProvider(
-                base_url=str(qwen.base_url),
-                api_key=qwen.api_key.get_secret_value(),
-                model_name=qwen.model_name,
-                version=qwen.version,
-                dimension=qwen.dimension,
-                timeout_seconds=qwen.timeout_seconds,
-                max_attempts=qwen.max_attempts,
-            )
+            qwen = QwenEmbeddingSettings.model_validate(values, extra="forbid")
+            provider = build_qwen_embedding_provider(qwen)
             settings = qwen
             instruction = None
         else:
-            local = LocalEmbeddingSettings.model_validate(values)
+            local = LocalEmbeddingSettings.model_validate(values, extra="forbid")
             provider = build_local_embedding_provider(local)
             settings = local
             instruction = local.query_instruction
