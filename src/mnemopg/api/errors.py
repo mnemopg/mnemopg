@@ -18,7 +18,12 @@ from mnemopg.embeddings import (
     EmbeddingError,
     EmbeddingUnavailableError,
 )
-from mnemopg.generation import GenerationError, InvalidQuestionError, LLMUnavailableError
+from mnemopg.generation import (
+    GenerationError,
+    InvalidQuestionError,
+    LLMUnavailableError,
+)
+from mnemopg.profiles import ProfileError
 from mnemopg.qa import ProviderNotConfigured, QAError
 from mnemopg.retrieval import InvalidQueryError, RetrievalError
 from mnemopg.storage import StorageError, StorageUnavailableError
@@ -36,6 +41,7 @@ STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidQuestionError: 422,
     InvalidQueryError: 422,
     EmbeddingConfigError: 500,
+    ProfileError: 500,
     ProviderNotConfigured: 503,
     LLMUnavailableError: 503,
     EmbeddingUnavailableError: 503,
@@ -103,4 +109,5 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(Exception, unexpected_error_handler)
     app.add_exception_handler(GenerationError, domain_error_handler)
     app.add_exception_handler(EmbeddingError, domain_error_handler)
+    app.add_exception_handler(ProfileError, domain_error_handler)
     app.add_exception_handler(QAError, domain_error_handler)

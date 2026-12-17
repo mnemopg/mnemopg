@@ -1,3 +1,4 @@
+from functools import partial
 from uuid import UUID
 
 from fastapi import APIRouter
@@ -11,6 +12,7 @@ from mnemopg.api.dependencies import (
     SettingsDep,
 )
 from mnemopg.api.schemas import AskRequest, AskResponse
+from mnemopg.embedding_profiles import provider_for_profile
 
 router = APIRouter(tags=["qa"])
 
@@ -31,7 +33,9 @@ def ask_question(
         collection_id,
         embedding_provider=embedding_provider,
         llm=llm,
-        top_k=body.top_k or settings.generation.top_k,
+        top_k=settings.generation.top_k,
+        requested_top_k=body.top_k,
+        resolve_provider=partial(provider_for_profile, settings),
         min_score=settings.generation.min_score,
         options=options,
     )

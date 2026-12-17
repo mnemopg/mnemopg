@@ -40,6 +40,7 @@ class Question:
     id: str
     text: str
     evidence: frozenset[tuple[str, int]]
+    reference_answer: str | None = None
 
 
 def load_dataset(
@@ -83,7 +84,10 @@ def load_dataset(
                 evidence.add((name, page))
             if not evidence:
                 raise DatasetError(f"Missing evidence for {identity}")
-            questions[identity] = Question(identity, query, frozenset(evidence))
+            reference = item.get("reference_answer")
+            if reference is not None and (not isinstance(reference, str) or not reference.strip()):
+                raise DatasetError(f"Invalid reference answer for {identity}")
+            questions[identity] = Question(identity, query, frozenset(evidence), reference)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise DatasetError(f"Could not read the {split} dataset") from exc
 

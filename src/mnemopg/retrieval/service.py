@@ -40,6 +40,7 @@ def retrieve_chunks(
     metric: SimilarityMetric | str,
     document_version_id: UUID | None = None,
     chunking_run_id: UUID | None = None,
+    chunking_params_hash: str | None = None,
 ) -> list[RetrievalHit]:
     """Rank chunks for the provider's model in the given collection.
 
@@ -59,6 +60,7 @@ def retrieve_chunks(
         metric=metric,
         document_version_id=document_version_id,
         chunking_run_id=chunking_run_id,
+        chunking_params_hash=chunking_params_hash,
     )
 
 
@@ -72,6 +74,7 @@ def retrieve_chunks_scoped(
     metric: SimilarityMetric | str,
     document_version_id: UUID | None = None,
     chunking_run_id: UUID | None = None,
+    chunking_params_hash: str | None = None,
 ) -> list[RetrievalHit]:
     """Release the lookup session before embedding an interactive query."""
     if not query.strip() or type(top_k) is not int or top_k <= 0:
@@ -106,6 +109,7 @@ def retrieve_chunks_scoped(
             top_k,
             document_version_id,
             chunking_run_id,
+            chunking_params_hash,
         )
 
 
@@ -118,6 +122,7 @@ def _rank_candidates(
     top_k: int,
     document_version_id: UUID | None,
     chunking_run_id: UUID | None,
+    chunking_params_hash: str | None,
 ) -> list[RetrievalHit]:
     dimension = len(vector)
     eligible = (
@@ -159,7 +164,7 @@ def _rank_candidates(
         eligible = eligible.where(
             ParsedDocument.parser_name == PARSER_NAME,
             ParsedDocument.parser_version == PARSER_VERSION,
-            ChunkingRun.params_hash == strategy_hash(DEFAULT_STRATEGY),
+            ChunkingRun.params_hash == (chunking_params_hash or strategy_hash(DEFAULT_STRATEGY)),
         )
     if metric is SimilarityMetric.COSINE:
         eligible = eligible.where(func.vector_norm(Embedding.vector) > 0)

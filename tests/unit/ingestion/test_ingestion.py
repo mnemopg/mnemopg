@@ -176,3 +176,81 @@ def test_worker_returns_task_to_queue_on_sigterm(clock, stages):
     assert stored.status is TaskStatus.PENDING
     assert stored.attempts == 0
     assert stages == []
+
+
+def test_ingestion_uses_the_active_collection_profile(monkeypatch, stages):
+    from mnemopg.db import Collection, Document, DocumentVersion
+
+    winner = object()
+    records = {
+        DocumentVersion: SimpleNamespace(storage_key="doc.pdf", document_id=uuid4()),
+        Document: SimpleNamespace(collection_id=uuid4()),
+        Collection: SimpleNamespace(
+            active_retrieval_profile={
+                "model": {"provider": "local", "model_name": "winner", "version": "2", "dimension": 4},
+                "chunk_size": 1600,
+                "chunk_overlap": 200,
+                "metric": "cosine",
+                "top_k": 5,
+            }
+        ),
+    }
+
+    @contextmanager
+    def scope():
+        yield SimpleNamespace(get=lambda model, pk: records[model])
+
+    def chunk(session, parsed_id, strategy):
+        assert (strategy.chunk_size, strategy.chunk_overlap) == (1600, 200)
+        return SimpleNamespace(id=uuid4())
+
+    def embed(session, run_id, provider):
+        assert provider is winner
+        return SimpleNamespace(id=uuid4())
+
+    def resolve(profile):
+        assert profile.model.model_name == "winner"
+        return winner
+
+    monkeypatch.setattr("mnemopg.ingestion.pipeline.chunk_parsed_document", chunk)
+    monkeypatch.setattr("mnemopg.ingestion.pipeline.embed_chunking_run", embed)
+    result = ingest_document_version(
+        make_task(),
+        threading.Event(),
+        session_scope=scope,
+        storage=FakeStorage(),
+        provider=None,
+        resolve_provider=resolve,
+    )
+    assert result.embedding_model_id is not None
+
+
+def test_invalid_collection_profile_is_permanent() -> None:
+    from collections.abc import Iterator
+    from unittest.mock import Mock
+
+    from mnemopg.db import Collection, Document, DocumentVersion
+
+    records = {
+        DocumentVersion: SimpleNamespace(storage_key="doc.pdf", document_id=uuid4()),
+        Document: SimpleNamespace(collection_id=uuid4()),
+        Collection: SimpleNamespace(active_retrieval_profile={}),
+    }
+
+    @contextmanager
+    def scope() -> Iterator[Mock]:
+        session = Mock()
+        session.get.side_effect = lambda model, pk: records[model]
+        yield session
+
+    storage = Mock()
+    with pytest.raises(PermanentError, match="ProfileError"):
+        ingest_document_version(
+            make_task(),
+            threading.Event(),
+            session_scope=scope,
+            storage=storage,
+            provider=None,
+            resolve_provider=Mock(),
+        )
+    storage.storage_get_content.assert_not_called()

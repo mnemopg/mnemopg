@@ -66,6 +66,7 @@ def api(monkeypatch):
     """API client with the database, search and model replaced; ``state`` drives a test."""
     state = SimpleNamespace(
         collection_exists=True,
+        profile=None,
         hits=[make_hit()],
         search_error=None,
         search_calls=[],
@@ -80,7 +81,7 @@ def api(monkeypatch):
 
     @contextmanager
     def scope():
-        yield SimpleNamespace(get=lambda model, pk: object() if state.collection_exists else None)
+        yield SimpleNamespace(get=lambda model, pk: SimpleNamespace(active_retrieval_profile=state.profile) if state.collection_exists else None)
 
     def retrieve_chunks_scoped(session, query, collection_id, provider, **kwargs):
         state.search_calls.append(kwargs)
@@ -294,3 +295,62 @@ def test_validation_schema_matches_openapi() -> None:
     content = route["responses"]["422"]["content"]
     schema = content["application/json"]["schema"]
     assert schema["$ref"] == "#/components/schemas/ErrorResponse"
+
+
+def test_ask_applies_collection_profile(api, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, state = api
+    state.profile = {
+        "model": {"provider": "local", "model_name": "winner", "version": "2", "dimension": 4},
+        "chunk_size": 1600,
+        "chunk_overlap": 200,
+        "metric": "l2",
+        "top_k": 9,
+    }
+    resolved = []
+
+    def provider(settings, profile):
+        resolved.append(profile.model.model_name)
+        return object()
+
+    monkeypatch.setattr("mnemopg.api.routers.qa.provider_for_profile", provider)
+    assert ask(client).status_code == 200
+    assert ask(client, top_k=2).status_code == 200
+    from mnemopg.chunking import FixedSizeStrategy, strategy_hash
+    from mnemopg.retrieval import SimilarityMetric
+
+    assert resolved == ["winner", "winner"]
+    assert [call["top_k"] for call in state.search_calls] == [9, 2]
+    for call in state.search_calls:
+        assert call["metric"] == SimilarityMetric.L2
+        assert call["chunking_params_hash"] == strategy_hash(FixedSizeStrategy(1600, 200))
+
+
+def test_profile_cosine_threshold_and_invalid_data(
+    api: tuple[TestClient, SimpleNamespace],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, state = api
+    state.settings.generation = GenerationSettings(min_score=0.9)
+    state.profile = {
+        "model": {
+            "provider": "local",
+            "model_name": "winner",
+            "version": "2",
+            "dimension": 4,
+        },
+        "chunk_size": 100,
+        "chunk_overlap": 0,
+        "metric": "cosine",
+        "top_k": 5,
+    }
+    monkeypatch.setattr(
+        "mnemopg.api.routers.qa.provider_for_profile",
+        lambda *_: object(),
+    )
+    assert ask(client).json()["sufficient"] is False
+    assert not state.llm.calls
+    state.profile["top_k"] = 21
+    response = ask(client)
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal_error"
+    assert not state.llm.calls
