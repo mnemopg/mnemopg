@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from autotune_evaluation import evaluate_answers
+from autotune_report import save_report
 from autotune_selection import choose_finalist, shortlist
 from pydantic import ValidationError
 from retrieval_dataset import DatasetError, Question, load_dataset
@@ -81,124 +82,167 @@ def run(args: argparse.Namespace) -> None:
     providers = [config.build_provider() for config in configs]
     corpus, validation, validation_hash = load_dataset(args.dataset)
     require_references(validation)
+    held_corpus, holdout, holdout_hash = load_dataset(args.dataset, split="holdout")
+    if held_corpus != corpus:
+        raise DatasetError("Corpus changed between validation and holdout")
+    check_disjoint(validation, holdout)
+    require_references(holdout)
 
     engine = create_engine(settings.get_db_url(), hide_parameters=True)
     try:
         sessions = sessionmaker(engine)
         with sessions() as session:
             versions = resolve_corpus(session, args.collection, corpus)
-        reports: list[dict[str, Any]] = [
-            run_configuration(
-                sessions,
-                args.collection,
-                versions,
-                corpus,
-                validation,
-                config,
-                *provider,
-            )
-            for config, provider in zip(configs, providers, strict=True)
-        ]
-        ranked = shortlist(reports, args.retrieval_metric)
-        finalists = ranked[: args.finalists]
-        answers = []
-        for candidate in finalists:
-            evaluation = evaluate_answers(
-                sessions,
-                validation,
-                reports[candidate.index],
-                candidate.top_k,
-                llm,
-                options,
-            )
-            answers.append(evaluation)
-        scores = [answer["summary"][args.answer_metric] for answer in answers]
-        index = choose_finalist(scores)
-        winner = finalists[index]
-        config = configs[winner.index]
-        measured, parameters = providers[winner.index]
-        profile = RetrievalProfile(
-            measured.model,
-            config.chunk_size,
-            config.chunk_overlap,
-            config.metric.value,
-            winner.top_k,
-            parameters.get("query_instruction") if config.backend == "local" else None,
-            config.backend == "qwen" or bool(parameters.get("send_dimensions")),
-        )
-
-        if not args.no_apply:
-            if config.backend == "local":
-                backend_settings = settings.local_embeddings
-            else:
-                backend_settings = settings.qwen_embeddings
-            deployment = provider_for_profile(settings, profile)
-            url = str(backend_settings.base_url) if backend_settings else ""
-            experiment_url = str(parameters["base_url"]).rstrip("/")
-            if deployment is None or url.rstrip("/") != experiment_url:
-                message = "Winner must use a deployment-configured embedding endpoint"
-                raise ConfigurationError(message)
-
-        held_corpus, holdout, holdout_hash = load_dataset(args.dataset, split="holdout")
-        if held_corpus != corpus:
-            raise DatasetError("Corpus changed between validation and holdout")
-        check_disjoint(validation, holdout)
-        require_references(holdout)
-        held_config = config.model_copy(update={"top_k": [winner.top_k]})
-        held_retrieval = run_configuration(
-            sessions,
-            args.collection,
-            versions,
-            corpus,
-            holdout,
-            held_config,
-            *held_config.build_provider(),
-        )
-        held_answers = evaluate_answers(
-            sessions,
-            holdout,
-            held_retrieval,
-            winner.top_k,
-            llm,
-            options,
-        )
-
-        finalist_records = []
-        for candidate, answer in zip(finalists, answers, strict=True):
-            finalist_records.append({"candidate": asdict(candidate), "answers": answer})
-        report = {
-            "schema_version": 1,
+        reports: list[dict[str, Any]] = []
+        finalist_records: list[dict[str, Any]] = []
+        report: dict[str, Any] = {
+            "schema_version": 2,
             "collection_id": str(args.collection),
             "corpus_versions": {name: str(vid) for name, vid in versions.items()},
             "split_sha256": {"validation": validation_hash, "holdout": holdout_hash},
             "retrieval_metric": args.retrieval_metric,
             "answer_metric": args.answer_metric,
-            "generation": {"model": asdict(llm.model), "options": asdict(options)},
-            "candidates": [asdict(candidate) for candidate in ranked],
+            "generation": {
+                "model": asdict(llm.model),
+                "options": asdict(options),
+                "cosine_min_score": settings.generation.min_score,
+            },
             "validation": reports,
             "finalists": finalist_records,
-            "winner": {
+            "activation_requested": not args.no_apply,
+            "activation": "skipped" if args.no_apply else "pending",
+            "stage": "validation_retrieval",
+        }
+        save_report(args.output, report, first=True)
+        try:
+            for config, provider in zip(configs, providers, strict=True):
+                reports.append(
+                    run_configuration(
+                        sessions,
+                        args.collection,
+                        versions,
+                        corpus,
+                        validation,
+                        config,
+                        *provider,
+                    )
+                )
+                save_report(args.output, report)
+            ranked = shortlist(reports, args.retrieval_metric)
+            finalists = ranked[: args.finalists]
+            report["candidates"] = [asdict(candidate) for candidate in ranked]
+            report["stage"] = "validation_generation"
+            save_report(args.output, report)
+            answers = []
+            for candidate in finalists:
+                evaluation = evaluate_answers(
+                    sessions,
+                    validation,
+                    reports[candidate.index],
+                    candidate.top_k,
+                    llm,
+                    options,
+                    settings.generation.min_score,
+                )
+                answers.append(evaluation)
+                finalist_records.append(
+                    {
+                        "candidate": asdict(candidate),
+                        "answers": evaluation,
+                    }
+                )
+                save_report(args.output, report)
+            scores = [answer["summary"][args.answer_metric] for answer in answers]
+            index = choose_finalist(scores)
+            winner = finalists[index]
+            config = configs[winner.index]
+            measured, parameters = providers[winner.index]
+            profile = RetrievalProfile(
+                measured.model,
+                config.chunk_size,
+                config.chunk_overlap,
+                config.metric.value,
+                winner.top_k,
+                measured.instruction,
+                config.backend == "qwen" or bool(parameters.get("send_dimensions")),
+            )
+
+            report["winner"] = {
                 "candidate": asdict(winner),
                 "profile": asdict(profile),
-                "reason": "Highest validation answer score; ties preserve validation retrieval rank.",
-                "answer_score": answers[index]["summary"][args.answer_metric],
-            },
-            "holdout": {"retrieval": held_retrieval, "answers": held_answers},
-            "activation_requested": not args.no_apply,
-        }
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        with args.output.open("x", encoding="utf-8") as file:
-            payload = json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2)
-            file.write(payload + "\n")
+                "reason": "Best validation answer score, then retrieval rank.",
+                "answer_score": scores[index],
+            }
+            if not args.no_apply:
+                report["stage"] = "deployment_check"
+                save_report(args.output, report)
+                if config.backend == "local":
+                    backend_settings = settings.local_embeddings
+                else:
+                    backend_settings = settings.qwen_embeddings
+                deployment = provider_for_profile(settings, profile)
+                url = str(backend_settings.base_url) if backend_settings else ""
+                experiment_url = str(parameters["base_url"]).rstrip("/")
+                if deployment is None or url.rstrip("/") != experiment_url:
+                    message = "Winner endpoint differs from deployment"
+                    raise ConfigurationError(message)
 
-        if not args.no_apply:
-            with sessions.begin() as session:
-                activate_profile(
-                    session,
-                    args.collection,
-                    profile,
-                    evaluated_versions=set(versions.values()),
-                )
+            report["stage"] = "holdout_retrieval"
+            save_report(args.output, report)
+            held_config = config.model_copy(update={"top_k": [winner.top_k]})
+            held_retrieval = run_configuration(
+                sessions,
+                args.collection,
+                versions,
+                corpus,
+                holdout,
+                held_config,
+                *held_config.build_provider(),
+            )
+            report["holdout"] = {"retrieval": held_retrieval}
+            report["stage"] = "holdout_generation"
+            save_report(args.output, report)
+            held_answers = evaluate_answers(
+                sessions,
+                holdout,
+                held_retrieval,
+                winner.top_k,
+                llm,
+                options,
+                settings.generation.min_score,
+            )
+            report["holdout"]["answers"] = held_answers
+            if not args.no_apply:
+                report["stage"] = "activation"
+                save_report(args.output, report)
+                with sessions.begin() as session:
+                    activate_profile(
+                        session,
+                        args.collection,
+                        profile,
+                        evaluated_versions=set(versions.values()),
+                    )
+                report["activation"] = "applied"
+            report["stage"] = "complete"
+            save_report(args.output, report)
+        except (
+            ConfigurationError,
+            DatasetError,
+            ProfileError,
+            EmbeddingError,
+            GenerationError,
+            ParsingError,
+            ChunkingError,
+            RetrievalError,
+            SQLAlchemyError,
+            OSError,
+            ValidationError,
+        ) as exc:
+            report["failure"] = type(exc).__name__
+            if report["stage"] in ("activation", "deployment_check"):
+                report["activation"] = "failed"
+            save_report(args.output, report)
+            raise
     finally:
         engine.dispose()
 

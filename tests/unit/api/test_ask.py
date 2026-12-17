@@ -323,3 +323,34 @@ def test_ask_applies_collection_profile(api, monkeypatch: pytest.MonkeyPatch) ->
     for call in state.search_calls:
         assert call["metric"] == SimilarityMetric.L2
         assert call["chunking_params_hash"] == strategy_hash(FixedSizeStrategy(1600, 200))
+
+
+def test_profile_cosine_threshold_and_invalid_data(
+    api: tuple[TestClient, SimpleNamespace],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, state = api
+    state.settings.generation = GenerationSettings(min_score=0.9)
+    state.profile = {
+        "model": {
+            "provider": "local",
+            "model_name": "winner",
+            "version": "2",
+            "dimension": 4,
+        },
+        "chunk_size": 100,
+        "chunk_overlap": 0,
+        "metric": "cosine",
+        "top_k": 5,
+    }
+    monkeypatch.setattr(
+        "mnemopg.api.routers.qa.provider_for_profile",
+        lambda *_: object(),
+    )
+    assert ask(client).json()["sufficient"] is False
+    assert not state.llm.calls
+    state.profile["top_k"] = 21
+    response = ask(client)
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal_error"
+    assert not state.llm.calls

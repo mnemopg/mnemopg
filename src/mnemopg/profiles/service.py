@@ -17,9 +17,24 @@ def profile_for(collection: Collection) -> RetrievalProfile | None:
     raw = collection.active_retrieval_profile
     if raw is None:
         return None
-    return RetrievalProfile(
-        **{**raw, "model": EmbeddingModelSpec(**raw["model"])},
-    )
+    try:
+        return RetrievalProfile(
+            **{**raw, "model": EmbeddingModelSpec(**raw["model"])},
+        )
+    except (TypeError, KeyError) as exc:
+        raise ProfileError("Malformed collection retrieval profile") from exc
+
+
+def profile_for_document(
+    session: Session,
+    document_id: UUID,
+) -> RetrievalProfile | None:
+    """Resolve the owning collection inside the worker's version lookup."""
+    document = session.get(Document, document_id)
+    collection = session.get(Collection, document.collection_id) if document else None
+    if collection is None:
+        raise ProfileError("Document collection no longer exists")
+    return profile_for(collection)
 
 
 def activate_profile(

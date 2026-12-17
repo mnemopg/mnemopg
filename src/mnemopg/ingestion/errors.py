@@ -14,11 +14,19 @@ from mnemopg.chunking import ChunkingError
 from mnemopg.embeddings import EmbeddingError
 from mnemopg.jobs.errors import PermanentError, TransientError
 from mnemopg.parsing import ParsingError
+from mnemopg.profiles import ProfileError
 from mnemopg.retrieval import RetrievalError
 from mnemopg.storage.storage_exceptions import StorageError
 
 # Every class must provide a boolean ``retryable`` attribute.
-_DOMAIN_ERRORS = (StorageError, ParsingError, ChunkingError, EmbeddingError, RetrievalError)
+_DOMAIN_ERRORS = (
+    StorageError,
+    ParsingError,
+    ChunkingError,
+    EmbeddingError,
+    RetrievalError,
+    ProfileError,
+)
 
 
 @contextmanager

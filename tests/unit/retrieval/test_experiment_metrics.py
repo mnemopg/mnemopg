@@ -51,3 +51,57 @@ def test_validation_scores_credit_new_evidence_at_its_first_rank(
             "ndcg": (1 / math.log2(3) + 1 / math.log2(5)) / (1 + 1 / math.log2(3)),
         }
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "budget", "page", "f1", "citation", "ambiguous"),
+    [
+        ("one one two [S1]", 500, 3, 0.8, 1, 0),
+        ("one two [S1]", 500, 4, 1, 0, 0),
+        ("one two", 500, 3, 1, 0, 0),
+        ("NO_ANSWER", 500, 3, 0, 0, 0),
+        ("one two [S1]", 60, 3, 1, 0, 1),
+    ],
+)
+def test_answer_metrics(
+    experiment_path: None,
+    text: str,
+    budget: int,
+    page: int,
+    f1: float,
+    citation: int,
+    ambiguous: int,
+) -> None:
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from answer_metrics import answer_metrics
+
+    from mnemopg.generation import (
+        GenerationOptions,
+        LLMCompletion,
+        build_context,
+        generate_answer,
+    )
+    from mnemopg.qa import generation_chunks
+    from mnemopg.retrieval import SimilarityMetric
+
+    llm = Mock()
+    llm.complete.return_value = LLMCompletion(text)
+    hits = [replace(hit("a.pdf", 2, 3), text="abc " * 50, char_end=200)]
+    chunks = generation_chunks(hits, SimilarityMetric.COSINE, 0)
+    options = GenerationOptions(max_context_chars=budget)
+    answer = generate_answer("What?", chunks, llm, options)
+    scores = answer_metrics(
+        answer,
+        "one two",
+        hits,
+        frozenset({("a.pdf", page)}),
+        build_context(chunks, budget).chunks,
+    )
+    assert scores == {
+        "answer_f1": f1,
+        "citation_hit": citation,
+        "grounded_answer_f1": f1 * citation,
+        "ambiguous_citations": ambiguous,
+    }

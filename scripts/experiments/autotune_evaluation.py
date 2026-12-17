@@ -10,8 +10,14 @@ from retrieval_dataset import DatasetError, Question
 from retrieval_service import RankedChunk, load_ranked_hits
 from sqlalchemy.orm import Session, sessionmaker
 
-from mnemopg.generation import GenerationOptions, LLMProvider, generate_answer
-from mnemopg.qa import source_from_hit
+from mnemopg.generation import (
+    GenerationOptions,
+    LLMProvider,
+    build_context,
+    generate_answer,
+)
+from mnemopg.qa import generation_chunks
+from mnemopg.retrieval import SimilarityMetric
 
 
 def evaluate_answers(
@@ -21,6 +27,7 @@ def evaluate_answers(
     top_k: int,
     llm: LLMProvider,
     options: GenerationOptions,
+    min_score: float,
 ) -> dict[str, Any]:
     """Use generation from production and report per-question answer scores."""
     results = []
@@ -34,7 +41,8 @@ def evaluate_answers(
             hits = load_ranked_hits(session, ranking)
 
         start = perf_counter()
-        chunks = [source_from_hit(hit) for hit in hits]
+        metric = SimilarityMetric(retrieval["parameters"]["metric"])
+        chunks = generation_chunks(hits, metric, min_score)
         answer = generate_answer(question.text, chunks, llm, options)
         generation_ms = (perf_counter() - start) * 1000
         scores = answer_metrics(
@@ -42,6 +50,7 @@ def evaluate_answers(
             question.reference_answer,
             hits,
             question.evidence,
+            build_context(chunks, options.max_context_chars).chunks,
         )
         results.append(
             {
@@ -55,5 +64,6 @@ def evaluate_answers(
     fields = ("answer_f1", "citation_hit", "grounded_answer_f1", "generation_ms")
     return {
         "summary": {name: mean(result[name] for result in results) for name in fields},
+        "ambiguous_citations": sum(r["ambiguous_citations"] for r in results),
         "questions": results,
     }

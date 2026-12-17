@@ -22,14 +22,19 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from mnemopg.chunking import DEFAULT_STRATEGY, ChunkingStrategy, FixedSizeStrategy, chunk_parsed_document
-from mnemopg.db import Collection, Document, DocumentVersion
+from mnemopg.chunking import (
+    DEFAULT_STRATEGY,
+    ChunkingStrategy,
+    FixedSizeStrategy,
+    chunk_parsed_document,
+)
+from mnemopg.db import DocumentVersion
 from mnemopg.embeddings import EmbeddingProvider, embed_chunking_run
 from mnemopg.ingestion.errors import translating
 from mnemopg.jobs.errors import Interrupted, PermanentError
 from mnemopg.jobs.models import Task
 from mnemopg.parsing import parse_document_version
-from mnemopg.profiles import RetrievalProfile, profile_for
+from mnemopg.profiles import RetrievalProfile, profile_for_document
 from mnemopg.storage.s3 import S3Storage, get_object
 
 logger = logging.getLogger(__name__)
@@ -60,19 +65,18 @@ def ingest_document_version(
     if provider is None and resolve_provider is None:
         _require_provider(provider)
 
-    with session_scope() as session:
+    with translating("read profile"), session_scope() as session:
         version = session.get(DocumentVersion, version_id)
         if version is None:
             raise PermanentError(f"document version {version_id} does not exist")
         storage_key = version.storage_key
         profile = None
         if resolve_provider is not None:
-            document = session.get(Document, version.document_id)
-            collection = session.get(Collection, document.collection_id) if document else None
-            profile = profile_for(collection) if collection else None
+            profile = profile_for_document(session, version.document_id)
 
     if profile is not None and resolve_provider is not None:
-        provider = resolve_provider(profile)
+        with translating("build provider"):
+            provider = resolve_provider(profile)
         strategy = FixedSizeStrategy(profile.chunk_size, profile.chunk_overlap)
     provider = _require_provider(provider)
 

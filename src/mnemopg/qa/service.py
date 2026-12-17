@@ -43,6 +43,17 @@ def source_from_hit(hit: RetrievalHit) -> SourceChunk:
     )
 
 
+def generation_chunks(
+    hits: list[RetrievalHit],
+    metric: SimilarityMetric,
+    min_score: float,
+) -> list[SourceChunk]:
+    """Apply the same cosine cutoff during evaluation and interactive QA."""
+    if metric == SimilarityMetric.COSINE:
+        hits = [hit for hit in hits if hit.score >= min_score]
+    return [source_from_hit(hit) for hit in hits]
+
+
 def answer_question(
     session_scope: SessionScope,
     question: str,
@@ -74,7 +85,7 @@ def answer_question(
         params_hash = strategy_hash(FixedSizeStrategy(profile.chunk_size, profile.chunk_overlap))
         top_k = profile.top_k
     if embedding_provider is None:
-        raise ProviderNotConfigured("Embedding provider is not configured for the collection")
+        raise ProviderNotConfigured("Collection embedding provider is not configured")
     hits = retrieve_chunks_scoped(
         session_scope,
         question,
@@ -84,5 +95,5 @@ def answer_question(
         metric=metric,
         chunking_params_hash=params_hash,
     )
-    chunks = [source_from_hit(hit) for hit in hits if profile is not None or hit.score >= min_score]
+    chunks = generation_chunks(hits, metric, min_score)
     return generate_answer(question, chunks, llm, options)

@@ -2,6 +2,6 @@
 
 
 class ProfileError(Exception):
-    """The selected profile could not be activated."""
+    """A collection profile could not be read or activated."""
 
     retryable = False

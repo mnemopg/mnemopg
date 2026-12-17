@@ -1,6 +1,7 @@
 """Public interface of the generation module. Other modules import only from here."""
 
 from mnemopg.generation.answer import INSUFFICIENT_ANSWER
+from mnemopg.generation.context import build_context
 from mnemopg.generation.errors import (
     GenerationError,
     InvalidQuestionError,
@@ -42,6 +43,7 @@ __all__ = [
     "LLMUnavailableError",
     "OpenAICompatibleLLMProvider",
     "SourceChunk",
+    "build_context",
     "build_llm_provider",
     "generate_answer",
 ]
